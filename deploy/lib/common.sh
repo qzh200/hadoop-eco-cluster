@@ -79,6 +79,9 @@ load_config() {
          RUN_USER RUN_GROUP INSTALL_DIR SOFTWARE_DIR DATA_DIR NODES NODE_IPS \
          MASTER_NODE NAMESERVICE HIVE_DB_NAME HIVE_DB_USER HIVE_DB_PASSWORD \
          MYSQL_ROOT_PASSWORD HIVE_METASTORE_PORT HIVE_SERVER2_PORT
+
+  # 远程 ssh/scp 统一使用 hadooper 的私钥（部署进程可能是 root/qzh，默认会用错 key）
+  SSH_ID="-i /home/${RUN_USER}/.ssh/id_rsa"
 }
 
 # ------------------------------------------------------------
@@ -141,7 +144,7 @@ remote() {
   local cmd="$1" addr
   addr=$(node_address "$node")
   # 通过 stdin 交给远端 bash 执行，避免多层引号转义问题
-  printf '%s' "$cmd" | ssh $SSH_OPTS "$addr" "source /etc/profile >/dev/null 2>&1; bash -s"
+  printf '%s' "$cmd" | ssh $SSH_OPTS $SSH_ID -o BatchMode=yes "${RUN_USER}@$addr" "source /etc/profile >/dev/null 2>&1; bash -s"
 }
 
 # 远端以 hadooper 身份执行（修复 #5：hadoop 命令需要切到业务用户）
@@ -150,7 +153,7 @@ remote_as_user() {
   shift
   local cmd="$1" addr
   addr=$(node_address "$node")
-  printf '%s' "$cmd" | ssh $SSH_OPTS "$addr" "source /etc/profile >/dev/null 2>&1; su - ${RUN_USER} -c 'bash -s' <<'__EOF__
+  printf '%s' "$cmd" | ssh $SSH_OPTS $SSH_ID -o BatchMode=yes "${RUN_USER}@$addr" "source /etc/profile >/dev/null 2>&1; su - ${RUN_USER} -c 'bash -s' <<'__EOF__
 $cmd
 __EOF__"
 }
@@ -177,19 +180,17 @@ remote_all() {
 }
 
 # ------------------------------------------------------------
-# 分发目录到节点（scp 到 /tmp 后移动到目标位置）
-# 用法: distribute_dir <node> <src> <dst>
-# ------------------------------------------------------------
+# 分发目录到节点（SSH 流式传输，避免远端临时目录占用双份空间）
 distribute_dir() {
   local node="$1" src="$2" dst="$3" addr
   addr=$(node_address "$node")
   log ">>> 分发 $src 到 $node($addr):$dst"
-  scp $SSH_OPTS -r "$src" "$addr:/tmp/_dist_dir_" 2>&1 | tee -a "${LOG_FILE:-/dev/null}" || return 1
-  remote "$node" "sudo rm -rf '$dst' && sudo mv /tmp/_dist_dir_ '$dst' && sudo chown -R ${RUN_USER}:${RUN_GROUP} '$dst'" 2>&1 | tee -a "${LOG_FILE:-/dev/null}" || return 1
+  if ! tar -C "$src" -cf - . | ssh $SSH_OPTS $SSH_ID -o BatchMode=yes "${RUN_USER}@$addr" "sudo -n rm -rf '$dst' && sudo -n mkdir -p '$dst' && sudo -n tar -C '$dst' -xf - && sudo -n chown -R ${RUN_USER}:${RUN_GROUP} '$dst'" 2>&1 | tee -a "${LOG_FILE:-/dev/null}"; then
+    log_err "[$node] $dst 分发失败"
+    return 1
+  fi
   log_ok "[$node] $dst 分发完成"
 }
-
-# ------------------------------------------------------------
 # 环境变量写入 /etc/profile（去重基于 marker 完整行匹配）
 # ------------------------------------------------------------
 append_profile() {
@@ -204,7 +205,7 @@ append_profile() {
       cat "$tmpf" | sudo tee -a /etc/profile >/dev/null
     }
   else
-    scp $SSH_OPTS "$tmpf" "$(node_address "$node"):/tmp/profile_block" 2>&1 | tee -a "${LOG_FILE:-/dev/null}" || { rm -f "$tmpf"; return 1; }
+    scp $SSH_OPTS $SSH_ID -o BatchMode=yes "$tmpf" "${RUN_USER}@$(node_address "$node"):/tmp/profile_block" 2>&1 | tee -a "${LOG_FILE:-/dev/null}" || { rm -f "$tmpf"; return 1; }
     remote "$node" "sudo bash -c 'grep -qFx \"$marker\" /etc/profile || cat /tmp/profile_block >> /etc/profile; rm -f /tmp/profile_block'" 2>&1 | tee -a "${LOG_FILE:-/dev/null}" || { rm -f "$tmpf"; return 1; }
   fi
   rm -f "$tmpf"
@@ -217,29 +218,42 @@ append_profile() {
 #   2) 本地 installer 目录已有 -> 复制过去
 #   3) 都没有 -> wget 下载
 # ------------------------------------------------------------
+package_valid() {
+  local path="$1" name="${1##*/}"
+  case "$name" in
+    *.tar.gz|*.tgz) tar -tzf "$path" >/dev/null 2>&1 ;;
+    *.tar.bz2) tar -tjf "$path" >/dev/null 2>&1 ;;
+    *.tar.xz) tar -tJf "$path" >/dev/null 2>&1 ;;
+    *.jar) if command -v jar >/dev/null 2>&1; then jar tf "$path" >/dev/null 2>&1; elif command -v unzip >/dev/null 2>&1; then unzip -tq "$path" >/dev/null 2>&1; else test -s "$path"; fi ;;
+    *) test -s "$path" ;;
+  esac
+}
 ensure_package() {
   local file="$1" url="$2"
+  local path="$SOFTWARE_DIR/$file"
   mkdir -p "$SOFTWARE_DIR"
-  if [ -f "$SOFTWARE_DIR/$file" ]; then
-    log "安装包已存在: $SOFTWARE_DIR/$file ($(du -h "$SOFTWARE_DIR/$file" 2>/dev/null | cut -f1))"
+  if [ -f "$path" ] && package_valid "$path"; then
+    log "安装包已存在: $path ($(du -h "$path" 2>/dev/null | cut -f1))"
     return 0
   fi
+  [ -f "$path" ] && { log_warn "安装包校验失败，删除并重新获取: $path"; rm -f "$path"; }
   if [ -n "$INSTALLER_DIR" ] && [ -f "$INSTALLER_DIR/$file" ]; then
-    log "从本地安装包目录复制: $INSTALLER_DIR/$file -> $SOFTWARE_DIR/"
-    cp "$INSTALLER_DIR/$file" "$SOFTWARE_DIR/" || return 1
-    log_ok "安装包就绪: $SOFTWARE_DIR/$file"
-    return 0
+    cp "$INSTALLER_DIR/$file" "$path" || return 1
+    package_valid "$path" && { log_ok "安装包就绪: $path"; return 0; }
+    log_warn "本地安装包校验失败，删除: $path"
+    rm -f "$path"
   fi
-  log_warn "安装包 $file 不存在，开始下载: $url"
-  command -v wget >/dev/null 2>&1 || { log_err "缺少 wget，请先安装（apt install -y wget）"; return 1; }
+  log_warn "安装包 $file 不存在或无效，开始下载: $url"
+  command -v wget >/dev/null 2>&1 || { log_err "缺少 wget"; return 1; }
   wget -c -P "$SOFTWARE_DIR" "$url" 2>&1 | tee -a "${LOG_FILE:-/dev/null}"
   local ret=${PIPESTATUS[0]}
-  if [ "$ret" -eq 0 ] && [ -f "$SOFTWARE_DIR/$file" ]; then
-    log_ok "下载完成: $SOFTWARE_DIR/$file"
-  else
-    log_err "下载失败: $url"
+  if [ "$ret" -eq 0 ] && package_valid "$path"; then
+    log_ok "下载完成: $path"
+    return 0
   fi
-  return "$ret"
+  log_err "下载失败或安装包校验失败: $url"
+  rm -f "$path"
+  return 1
 }
 
 # ------------------------------------------------------------
@@ -318,7 +332,7 @@ check_jps() {
 test_ssh() {
   local node="$1" addr
   addr=$(node_address "$node")
-  ssh $SSH_OPTS -o BatchMode=yes "$addr" "echo ok" >/dev/null 2>&1
+  ssh $SSH_OPTS $SSH_ID -o BatchMode=yes "${RUN_USER}@$addr" "echo ok" >/dev/null 2>&1
 }
 
 # ------------------------------------------------------------

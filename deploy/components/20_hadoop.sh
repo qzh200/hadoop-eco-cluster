@@ -44,10 +44,10 @@ gen_jn_quorum() {
 }
 
 gen_nn_blocks() {
-  local kind="$1" ns="$2" i out="" port="$NN_RPC_PORT"
+  local kind="$1" ns="$2" i out="" line port="$NN_RPC_PORT"
   [ "$kind" = "http-address" ] && port="$NN_HTTP_PORT"
   for i in "${!NODES[@]}"; do
-    out+=$'  <property>\n    <name>dfs.namenode.'"$kind"$'.'"$ns"'.nn'"$((i+1))$'</name>\n    <value>'"${NODES[$i]}"':'"${port}"$'</value>\n  </property>\n'
+    printf -v line "  <property>\n    <name>dfs.namenode.%s.%s.nn%d</name>\n    <value>%s:%d</value>\n  </property>\n" "$kind" "$ns" "$((i+1))" "${NODES[$i]}" "$port"; out+="$line"
   done
   printf '%s' "$out"
 }
@@ -62,22 +62,22 @@ gen_rm_ids() {
 }
 
 gen_rm_addr_blocks() {
-  local i out=""
+  local i out="" line
   for i in "${!NODES[@]}"; do
     local rm="rm$((i+1))" host="${NODES[$i]}"
-    out+=$'  <property><name>yarn.resourcemanager.webapp.address.'"$rm"$'</name><value>'"${host}"':8088</value></property>\n'
-    out+=$'  <property><name>yarn.resourcemanager.address.'"$rm"$'</name><value>'"${host}"':8032</value></property>\n'
-    out+=$'  <property><name>yarn.resourcemanager.admin.address.'"$rm"$'</name><value>'"${host}"':8033</value></property>\n'
-    out+=$'  <property><name>yarn.resourcemanager.scheduler.address.'"$rm"$'</name><value>'"${host}"':8030</value></property>\n'
-    out+=$'  <property><name>yarn.resourcemanager.resource-tracker.address.'"$rm"$'</name><value>'"${host}"':8031</value></property>\n'
+    printf -v line "  <property><name>yarn.resourcemanager.webapp.address.%s</name><value>%s:8088</value></property>\n" "$rm" "$host"; out+="$line"
+    printf -v line "  <property><name>yarn.resourcemanager.address.%s</name><value>%s:8032</value></property>\n" "$rm" "$host"; out+="$line"
+    printf -v line "  <property><name>yarn.resourcemanager.admin.address.%s</name><value>%s:8033</value></property>\n" "$rm" "$host"; out+="$line"
+    printf -v line "  <property><name>yarn.resourcemanager.scheduler.address.%s</name><value>%s:8030</value></property>\n" "$rm" "$host"; out+="$line"
+    printf -v line "  <property><name>yarn.resourcemanager.resource-tracker.address.%s</name><value>%s:8031</value></property>\n" "$rm" "$host"; out+="$line"
   done
   printf '%s' "$out"
 }
 
 gen_rm_host_blocks() {
-  local i out=""
+  local i out="" line
   for i in "${!NODES[@]}"; do
-    out+=$'  <property><name>yarn.resourcemanager.hostname.rm'"$((i+1))$'</name><value>'"${NODES[$i]}"$'</value></property>\n'
+    printf -v line "  <property><name>yarn.resourcemanager.hostname.rm%d</name><value>%s</value></property>\n" "$((i+1))" "${NODES[$i]}"; out+="$line"
   done
   printf '%s' "$out"
 }
@@ -148,13 +148,17 @@ export YARN_NODEMANAGER_USER=$RUN_USER"
   local node
   for node in "${NODES[@]}"; do
     [ "$node" = "$MASTER_NODE" ] && continue
-    distribute_dir "$node" "$HADOOP_HOME" "$HADOOP_HOME" || return 1
+    if remote "$node" "test -x $HADOOP_HOME/bin/hdfs" >/dev/null 2>&1; then
+      log_ok "[$node] Hadoop 目录已存在，跳过整目录分发"
+    else
+      distribute_dir "$node" "$HADOOP_HOME" "$HADOOP_HOME" || return 1
+    fi
     append_profile "$node" "export HADOOP_HOME=$HADOOP_HOME" "$block"
   done
 
   # 目录与权限（修复 #30：NameNode 元数据多盘可扩展；这里默认单盘，多盘请在 hdfs-site.xml.tpl 中加入逗号分隔路径）
   for node in "${NODES[@]}"; do
-    remote_step "初始化目录与权限" "$node" "mkdir -p $HADOOP_HOME/logs $DATA_DIR/hadoop $HADOOP_HOME/journalnode; chown -R ${RUN_USER}:${RUN_GROUP} $HADOOP_HOME $DATA_DIR/hadoop; chmod -R 755 $HADOOP_HOME" || true
+    remote_step "初始化目录与权限" "$node" "mkdir -p $HADOOP_HOME/logs $DATA_DIR/hadoop $HADOOP_HOME/journalnode; sudo -n chown -R ${RUN_USER}:${RUN_GROUP} $HADOOP_HOME $DATA_DIR/hadoop; sudo -n chmod -R 755 $HADOOP_HOME"
   done
 
   if [ -f "$FORMAT_MARKER" ] && [ "${FORCE:-}" != "1" ]; then
@@ -172,7 +176,7 @@ init_hadoop_cluster() {
   # 1. ZooKeeper（修复 #1：ZOOKEEPER_HOME 现已通过 load_config 导出）
   log "步骤1/8 启动 ZooKeeper"
   for node in "${NODES[@]}"; do
-    remote_step "启动 zkServer" "$node" "source /etc/profile >/dev/null 2>&1; $ZOOKEEPER_HOME/bin/zkServer.sh start" || rc=1
+    remote_step "启动 zkServer" "$node" "source /etc/profile >/dev/null 2>&1; $ZOOKEEPER_HOME/bin/zkServer.sh start || $ZOOKEEPER_HOME/bin/zkServer.sh status" || rc=1
   done
   # 修复 #7：等待 ZK 选举完成
   sleep 8
@@ -198,41 +202,42 @@ init_hadoop_cluster() {
   # 2. JournalNode（修复 #5：以 hadooper 身份执行）
   log "步骤2/8 启动 JournalNode"
   for node in "${NODES[@]}"; do
-    remote_step "启动 JN" "$node" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; $HADOOP_HOME/bin/hdfs --daemon start journalnode'" || rc=1
+    remote_step "启动 JN" "$node" "bash -lc 'source /etc/profile >/dev/null 2>&1; $HADOOP_HOME/bin/hdfs --daemon start journalnode || $HADOOP_HOME/bin/hdfs --daemon status journalnode'" || rc=1
   done
   sleep 5
 
   # 3. 格式化 NameNode
   log "步骤3/8 格式化 NameNode（hdfs namenode -format）"
-  remote_step "格式化 NameNode" "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; hdfs namenode -format -force'" || rc=1
+  remote_step "格式化 NameNode" "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; hdfs --daemon stop namenode >/dev/null 2>&1 || true; rm -f /tmp/hadoop-${RUN_USER}-namenode.pid; if find ${DATA_DIR}/hadoop/hdfs/name -name VERSION -type f -print -quit 2>/dev/null | grep -q .; then echo NameNode 已初始化，跳过格式化; else yes Y | hdfs namenode -format -force; fi'" || rc=1
 
   # 4. 初始化共享编辑日志
   log "步骤4/8 初始化共享编辑日志"
-  remote_step "初始化共享 edits" "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; hdfs namenode -initializeSharedEdits'" || rc=1
+  remote_step "初始化共享 edits" "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; hdfs namenode -initializeSharedEdits -force'" || rc=1
 
   # 5. 启动主 NameNode
   log "步骤5/8 启动主 NameNode"
-  remote_step "启动主 NN" "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; hdfs --daemon start namenode'" || rc=1
+  remote_step "启动主 NN" "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; hdfs --daemon start namenode'" || rc=1
 
   # 6. 备用 NameNode bootstrapStandby
   log "步骤6/8 备用 NameNode bootstrapStandby"
   for i in "${!NODES[@]}"; do
     [ "${NODES[$i]}" = "$MASTER_NODE" ] && continue
-    remote_step "bootstrapStandby" "${NODES[$i]}" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; hdfs namenode -bootstrapStandby'" || rc=1
+    remote_step "bootstrapStandby" "${NODES[$i]}" "bash -lc 'source /etc/profile >/dev/null 2>&1; if jps -l | grep -q org.apache.hadoop.hdfs.server.namenode.NameNode; then exit 0; else hdfs namenode -bootstrapStandby; fi'" || rc=1
   done
 
   # 7. 启动 HDFS + YARN
   log "步骤7/8 启动 HDFS/YARN（start-all.sh）"
-  remote_step "启动集群" "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; bash $HADOOP_HOME/sbin/start-all.sh'" || rc=1
+  remote_step "启动集群" "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; bash $HADOOP_HOME/sbin/start-all.sh'" || rc=1
   sleep 10
 
   # 8. ZKFC + JobHistory
   log "步骤8/8 启动 ZKFC 与 JobHistory"
-  remote_step "初始化 ZKFC" "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; echo Y | hdfs zkfc -formatZK'" || rc=1
+  remote_step "初始化 ZKFC" "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; jps -l | grep -q DFSZKFailoverController || (echo Y | hdfs zkfc -formatZK)'" || rc=1
   for node in "${NODES[@]}"; do
-    remote_step "启动 ZKFC+JobHistory" "$node" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; hdfs --daemon start zkfc; mapred --daemon start historyserver'" || rc=1
+    remote_step "启动 ZKFC+JobHistory" "$node" "bash -lc 'source /etc/profile >/dev/null 2>&1; jps -l | grep -q DFSZKFailoverController || hdfs --daemon start zkfc; jps -l | grep -q JobHistoryServer || mapred --daemon start historyserver'" || rc=1
   done
   sleep 5
+  remote_step "设置 Active NameNode" "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; yes Y | hdfs haadmin -transitionToActive --forcemanual nn1 || hdfs haadmin -getServiceState nn1 | grep -q active'" || rc=1
 
   if [ "$rc" -eq 0 ]; then
     log_ok "Hadoop 集群初始化完成"
@@ -250,10 +255,11 @@ start_hadoop() {
     remote "$node" "source /etc/profile >/dev/null 2>&1; $ZOOKEEPER_HOME/bin/zkServer.sh status >/dev/null 2>&1 || $ZOOKEEPER_HOME/bin/zkServer.sh start" >/dev/null 2>&1
   done
   sleep 6
-  remote_step "启动 HDFS/YARN" "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; bash $HADOOP_HOME/sbin/start-all.sh'" || return 1
+  remote_step "启动 HDFS/YARN" "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; bash $HADOOP_HOME/sbin/start-all.sh'" || return 1
   for node in "${NODES[@]}"; do
-    remote_step "启动 ZKFC+JobHistory" "$node" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; jps -l | grep -q DFSZKFailoverController || hdfs --daemon start zkfc; jps -l | grep -q JobHistoryServer || mapred --daemon start historyserver'" || true
+    remote_step "启动 ZKFC+JobHistory" "$node" "bash -lc 'source /etc/profile >/dev/null 2>&1; jps -l | grep -q DFSZKFailoverController || hdfs --daemon start zkfc; jps -l | grep -q JobHistoryServer || mapred --daemon start historyserver'"
   done
+  remote_step "设置 Active NameNode" "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; yes Y | hdfs haadmin -transitionToActive --forcemanual nn1 || hdfs haadmin -getServiceState nn1 | grep -q active'" || return 1
   log_ok "Hadoop 集群启动完成"
 }
 
@@ -262,9 +268,9 @@ stop_hadoop() {
   log "停止 Hadoop 集群..."
   # 修复 #8：先停 Hadoop 服务，再停 ZK
   for node in "${NODES[@]}"; do
-    remote "$node" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; jps -l | grep -q JobHistoryServer && mapred --daemon stop historyserver; jps -l | grep -q DFSZKFailoverController && hdfs --daemon stop zkfc'" >/dev/null 2>&1
+    remote "$node" "bash -lc 'source /etc/profile >/dev/null 2>&1; jps -l | grep -q JobHistoryServer && mapred --daemon stop historyserver; jps -l | grep -q DFSZKFailoverController && hdfs --daemon stop zkfc'" >/dev/null 2>&1
   done
-  remote "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; bash $HADOOP_HOME/sbin/stop-all.sh'" >/dev/null 2>&1
+  remote "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; bash $HADOOP_HOME/sbin/stop-all.sh'" >/dev/null 2>&1
   sleep 3
   # 同步停掉 ZK（避免半启动状态）
   for node in "${NODES[@]}"; do
@@ -277,14 +283,14 @@ test_hadoop() {
   init_log hadoop
   log "Hadoop 集群测试..."
   local rc=0
-  remote_step "HDFS 写入测试" "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; hdfs dfs -mkdir -p /test-hadoop && hdfs dfs -put -f /etc/hostname /test-hadoop/hostname.txt && hdfs dfs -ls /test-hadoop && hdfs dfs -cat /test-hadoop/hostname.txt'" || rc=1
-  remote_step "YARN 节点列表" "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; yarn node -list'" | tail -8 || rc=1
+  remote_step "HDFS 写入测试" "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; hdfs dfs -mkdir -p /test-hadoop && hdfs dfs -put -f /etc/hostname /test-hadoop/hostname.txt && hdfs dfs -ls /test-hadoop && hdfs dfs -cat /test-hadoop/hostname.txt'" || rc=1
+  remote_step "YARN 节点列表" "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; yarn node -list'" | tail -8 || rc=1
   for node in "${NODES[@]}"; do
     echo "---- [$node] 进程 ----"
     check_jps "$node" "NameNode|DataNode|ResourceManager|NodeManager|JournalNode|DFSZKFailoverController|JobHistoryServer" 2>/dev/null || { log_err "[$node] 缺少核心进程"; rc=1; }
   done
-  remote_step "HDFS HA 状态" "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; hdfs haadmin -getAllServiceState'" || rc=1
-  remote_step "YARN HA 状态" "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; yarn rmadmin -getAllServiceState'" || rc=1
+  remote_step "HDFS HA 状态" "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; hdfs haadmin -getAllServiceState'" || rc=1
+  remote_step "YARN HA 状态" "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; yarn rmadmin -getAllServiceState'" || rc=1
   if [ "$rc" -eq 0 ]; then log_ok "Hadoop 测试通过"; else log_err "Hadoop 测试存在异常"; fi
   return "$rc"
 }
@@ -296,9 +302,9 @@ status_hadoop() {
     check_jps "$node" "NameNode|DataNode|ResourceManager|NodeManager|JournalNode|DFSZKFailoverController|JobHistoryServer" 2>/dev/null || echo "    无 Hadoop 进程"
   done
   echo "---- HDFS HA 状态 ----"
-  remote "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; hdfs haadmin -getAllServiceState 2>/dev/null'" | sed 's/^/    /'
+  remote "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; hdfs haadmin -getAllServiceState 2>/dev/null'" | sed 's/^/    /'
   echo "---- YARN HA 状态 ----"
-  remote "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; yarn rmadmin -getAllServiceState 2>/dev/null'" | sed 's/^/    /'
+  remote "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; yarn rmadmin -getAllServiceState 2>/dev/null'" | sed 's/^/    /'
 }
 
 menu_hadoop() {

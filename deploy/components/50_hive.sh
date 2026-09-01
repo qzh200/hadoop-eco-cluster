@@ -67,7 +67,7 @@ export PATH=\$HIVE_HOME/bin:\$PATH"
   append_profile "local" "export HIVE_HOME=$HIVE_HOME" "$block"
 
   # 修复 #12：确保 HDFS 目录存在并权限正确
-  remote_step "创建 HDFS 目录 /user/hive" "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; hdfs dfs -mkdir -p /user/hive/warehouse && hdfs dfs -chown -R ${RUN_USER}:${RUN_GROUP} /user/hive'"
+  remote_step "创建 HDFS 目录 /user/hive" "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; hdfs dfs -mkdir -p /user/hive/warehouse && hdfs dfs -chown -R ${RUN_USER}:${RUN_GROUP} /user/hive'"
 
   integrate_spark
 
@@ -78,7 +78,7 @@ export PATH=\$HIVE_HOME/bin:\$PATH"
     until mysql -u"$HIVE_DB_USER" -p"$HIVE_DB_PASSWORD" -h127.0.0.1 -e "USE $HIVE_DB_NAME;" >/dev/null 2>&1; do
       sleep 2; i=$((i+2)); [ "$i" -ge 30 ] && { log_err "MySQL 未就绪，跳过 schematool"; return 1; }
     done
-    if remote "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; bash $HIVE_HOME/bin/schematool -dbType mysql -initSchema'" 2>&1 | tee -a "$LOG_FILE"; then
+    if remote "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; bash $HIVE_HOME/bin/schematool -dbType mysql -initSchema'" 2>&1 | tee -a "$LOG_FILE"; then
       touch "$SCHEMA_MARKER"
       log_ok "Hive 元数据库初始化完成"
     else
@@ -141,7 +141,7 @@ integrate_spark() {
     [ -f "$f" ] && hp_args="$hp_args $f"
   done
 
-  remote "$MASTER_NODE" "su - ${RUN_USER} -c \"source /etc/profile >/dev/null 2>&1; cp $cp_args $HIVE_HOME/lib/ && cp $hp_args $spark_home/jars/ && hdfs dfs -mkdir -p /spark/jars && hdfs dfs -put -f $spark_home/jars/*.jar /spark/jars/ 2>&1 | tail -3\"" 2>&1 | tee -a "$LOG_FILE"
+  remote "$MASTER_NODE" "bash -lc \"source /etc/profile >/dev/null 2>&1; cp $cp_args $HIVE_HOME/lib/ && cp $hp_args $spark_home/jars/ && hdfs dfs -mkdir -p /spark/jars && hdfs dfs -put -f $spark_home/jars/*.jar /spark/jars/ 2>&1 | tail -3\"" 2>&1 | tee -a "$LOG_FILE"
 
   render_file "$DEPLOY_ROOT/conf/spark-defaults.conf.tpl" "$spark_home/conf/spark-defaults.conf" \
     HIVE_VERSION="$HIVE_VERSION" HIVE_HOME="$HIVE_HOME" MASTER_NODE="$MASTER_NODE" \
@@ -163,9 +163,9 @@ start_hive() {
   init_log hive
   log "启动 Hive Metastore 与 HiveServer2..."
   # 修复 #12：先确保 HDFS 目录
-  remote "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; hdfs dfs -test -d /user/hive/warehouse || hdfs dfs -mkdir -p /user/hive/warehouse && hdfs dfs -chown -R ${RUN_USER}:${RUN_GROUP} /user/hive'" >/dev/null 2>&1 || true
+  remote "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; hdfs dfs -test -d /user/hive/warehouse || hdfs dfs -mkdir -p /user/hive/warehouse && hdfs dfs -chown -R ${RUN_USER}:${RUN_GROUP} /user/hive'" >/dev/null 2>&1 || true
 
-  remote "$MASTER_NODE" "su - ${RUN_USER} -c \"source /etc/profile >/dev/null 2>&1; mkdir -p $HIVE_HOME/run $HIVE_HOME/logs; \
+  remote "$MASTER_NODE" "bash -lc \"source /etc/profile >/dev/null 2>&1; mkdir -p $HIVE_HOME/run $HIVE_HOME/logs; \
     for svc in metastore hiveserver2; do \
       pidfile=$HIVE_HOME/run/\$svc.pid; \
       if [ -f \$pidfile ] && kill -0 \\\$(cat \$pidfile) 2>/dev/null; then echo \\\"\\\$svc already running\\\"; \
@@ -191,14 +191,14 @@ test_hive() {
   init_log hive
   log "Hive 测试：beeline 连接并执行 show databases..."
   local rc=0
-  remote "$MASTER_NODE" "su - ${RUN_USER} -c \"source /etc/profile >/dev/null 2>&1; bash $HIVE_HOME/bin/beeline -u 'jdbc:hive2://localhost:$HIVE_SERVER2_PORT/default' -e 'show databases;' 2>&1 | grep -E 'default|ERROR|error' | head -10\"" 2>&1 | tee -a "$LOG_FILE" || rc=1
+  remote "$MASTER_NODE" "bash -lc \"source /etc/profile >/dev/null 2>&1; bash $HIVE_HOME/bin/beeline -u 'jdbc:hive2://localhost:$HIVE_SERVER2_PORT/default' -e 'show databases;' 2>&1 | grep -E 'default|ERROR|error' | head -10\"" 2>&1 | tee -a "$LOG_FILE" || rc=1
   if [ "$rc" -eq 0 ]; then log_ok "Hive 测试通过"; else log_err "Hive 测试失败"; fi
   return "$rc"
 }
 
 status_hive() {
   init_log hive
-  remote "$MASTER_NODE" "su - ${RUN_USER} -c \"source /etc/profile >/dev/null 2>&1; ss -tlnp 2>/dev/null | grep -E ':$HIVE_METASTORE_PORT |:$HIVE_SERVER2_PORT '; echo '--- 进程 ---'; jps -l | grep -E 'RunJar|Hive|HiveServer2|HiveMetaStore'\"" 2>&1 | sed 's/^/    /'
+  remote "$MASTER_NODE" "bash -lc \"source /etc/profile >/dev/null 2>&1; ss -tlnp 2>/dev/null | grep -E ':$HIVE_METASTORE_PORT |:$HIVE_SERVER2_PORT '; echo '--- 进程 ---'; jps -l | grep -E 'RunJar|Hive|HiveServer2|HiveMetaStore'\"" 2>&1 | sed 's/^/    /'
 }
 
 menu_hive() {

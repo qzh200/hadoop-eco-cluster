@@ -22,27 +22,51 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 # 通过 IP 直连远端（创建用户、主机名前主机名可能无法解析）
-# 优先使用已有的 root / hadooper 免密，其次退回 sshpass 密码认证
+# 优先使用已有的 root / hadooper 免密，其次用交互输入的远程 root/管理员密码 + sshpass 认证
 base_ssh() {
   local ip="$1"
   shift
-  local cmd="$1"
+  local cmd="$1" ruser pw_b64
+  # 每次尝试的远程输出/错误都追加到日志，便于定位失败原因
   # 1) 已有 root 免密
-  if ssh $SSH_OPTS -o BatchMode=yes "root@$ip" "bash -lc \"$cmd\"" 2>/dev/null; then
+  if ssh $SSH_OPTS -o BatchMode=yes "root@$ip" "bash -lc \"$cmd\"" 2>>"${LOG_FILE:-/dev/null}"; then
     return 0
   fi
-  # 2) 已有 hadooper 免密 + sudo
+  # 2) 已有 hadooper 免密 + sudo（密码 base64 传输，避免特殊字符）
   if [ -n "${HADOOPER_PASSWORD:-}" ]; then
-    if ssh $SSH_OPTS -o BatchMode=yes "${RUN_USER}@$ip" "echo '$HADOOPER_PASSWORD' | sudo -S bash -lc \"$cmd\"" 2>/dev/null; then
+    pw_b64=$(printf '%s' "$HADOOPER_PASSWORD" | base64 -w0)
+    if ssh $SSH_OPTS -o BatchMode=yes "${RUN_USER}@$ip" "printf '%s' '$pw_b64' | base64 -d | sudo -S bash -lc \"$cmd\"" 2>>"${LOG_FILE:-/dev/null}"; then
       return 0
     fi
   fi
-  # 3) sshpass 密码认证兜底（root 或 hadooper + sudo）
+  # 3) sshpass 密码认证兜底（终端交互输入的远程 root/管理员账号密码）
+  if command -v sshpass >/dev/null 2>&1 && [ -n "${REMOTE_ROOT_PASSWORD:-}" ]; then
+    ruser="${REMOTE_ROOT_USER:-root}"
+    if [ "$ruser" = "root" ]; then
+      sshpass -p "$REMOTE_ROOT_PASSWORD" ssh $SSH_OPTS "root@$ip" "bash -lc \"$cmd\"" 2>>"${LOG_FILE:-/dev/null}" && return 0
+    else
+      pw_b64=$(printf '%s' "$REMOTE_ROOT_PASSWORD" | base64 -w0)
+      sshpass -p "$REMOTE_ROOT_PASSWORD" ssh $SSH_OPTS "${ruser}@$ip" "printf '%s' '$pw_b64' | base64 -d | sudo -S bash -lc \"$cmd\"" 2>>"${LOG_FILE:-/dev/null}" && return 0
+    fi
+  fi
+  # 4) sshpass 兜底：hadooper + sudo（用户已存在、重跑场景）
   if command -v sshpass >/dev/null 2>&1 && [ -n "${HADOOPER_PASSWORD:-}" ]; then
-    sshpass -p "$HADOOPER_PASSWORD" ssh $SSH_OPTS "root@$ip" "bash -lc \"$cmd\"" 2>/dev/null && return 0
-    sshpass -p "$HADOOPER_PASSWORD" ssh $SSH_OPTS "${RUN_USER}@$ip" "echo '$HADOOPER_PASSWORD' | sudo -S bash -lc \"$cmd\"" 2>/dev/null && return 0
+    pw_b64=$(printf '%s' "$HADOOPER_PASSWORD" | base64 -w0)
+    sshpass -p "$HADOOPER_PASSWORD" ssh $SSH_OPTS "${RUN_USER}@$ip" "printf '%s' '$pw_b64' | base64 -d | sudo -S bash -lc \"$cmd\"" 2>>"${LOG_FILE:-/dev/null}" && return 0
   fi
   return 1
+}
+
+ensure_remote_account() {
+  if [ -z "${REMOTE_ROOT_USER:-}" ]; then
+    read -rp "请输入远程节点具有 sudo 权限的账号（如 ubuntu，用于首次 SSH 引导）: " REMOTE_ROOT_USER
+  fi
+  [ -n "$REMOTE_ROOT_USER" ] || { log_err "远程账号不能为空"; return 1; }
+  if [ -z "${REMOTE_ROOT_PASSWORD:-}" ]; then
+    read -rsp "请输入远程节点 ${REMOTE_ROOT_USER} 账号的密码（三台保持一致）: " REMOTE_ROOT_PASSWORD
+    echo
+  fi
+  [ -n "$REMOTE_ROOT_PASSWORD" ] || { log_err "远程 ${REMOTE_ROOT_USER} 账号密码不能为空"; return 1; }
 }
 
 ensure_password() {
@@ -126,18 +150,19 @@ create_user_remote() {
     ip="${NODE_IPS[$i]}"
     if [ "$node" = "$MASTER_NODE" ]; then
       id "$RUN_USER" >/dev/null 2>&1 || useradd -m -s /bin/bash "$RUN_USER"
-      echo "$HADOOPER_PASSWORD" | chpasswd
+      printf '%s:%s\n' "$RUN_USER" "$HADOOPER_PASSWORD" | chpasswd || { log_err "[$MASTER_NODE] 设置 ${RUN_USER} 密码失败"; return 1; }
       usermod -aG sudo "$RUN_USER"
       setup_nopasswd_sudo "$MASTER_NODE" || return 1
       mkdir -p "$DATA_DIR" "$INSTALL_DIR" "$SOFTWARE_DIR"
       chown -R "$RUN_USER":"$RUN_GROUP" "$DATA_DIR" "$INSTALL_DIR" "$SOFTWARE_DIR"
       log_ok "[$MASTER_NODE] 用户/目录创建完成"
     else
-      local cmd
+      local cmd line_b64
+      line_b64=$(printf '%s:%s\n' "$RUN_USER" "$HADOOPER_PASSWORD" | base64 -w0)
       cmd=$(cat <<REMOTE
 set -e
 id ${RUN_USER} >/dev/null 2>&1 || useradd -m -s /bin/bash ${RUN_USER}
-echo '${HADOOPER_PASSWORD}' | chpasswd
+printf '%s' '${line_b64}' | base64 -d | chpasswd
 usermod -aG sudo ${RUN_USER}
 printf '%s\n' '${RUN_USER} ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/${RUN_USER}
 chmod 440 /etc/sudoers.d/${RUN_USER}
@@ -172,7 +197,9 @@ setup_ssh_keys() {
     node="${NODES[$i]}"
     ip="${NODE_IPS[$i]}"
     [ "$node" = "$MASTER_NODE" ] && continue
-    pub=$(base_ssh "$ip" "su - ${RUN_USER} -c 'mkdir -p /home/${RUN_USER}/.ssh; chmod 700 /home/${RUN_USER}/.ssh; [ -f /home/${RUN_USER}/.ssh/id_rsa ] || ssh-keygen -t rsa -N \"\" -f /home/${RUN_USER}/.ssh/id_rsa -q; cat /home/${RUN_USER}/.ssh/id_rsa.pub'" 2>/dev/null)
+    keygen_cmd="mkdir -p /home/${RUN_USER}/.ssh; chmod 700 /home/${RUN_USER}/.ssh; [ -f /home/${RUN_USER}/.ssh/id_rsa ] || ssh-keygen -t rsa -N '' -f /home/${RUN_USER}/.ssh/id_rsa -q; cat /home/${RUN_USER}/.ssh/id_rsa.pub"
+    keygen_b64=$(printf '%s' "$keygen_cmd" | base64 -w0)
+    pub=$(base_ssh "$ip" "printf '%s' '$keygen_b64' | base64 -d | su - ${RUN_USER} -c 'bash -s'")
     if [ -n "$pub" ]; then
       all_keys="$all_keys
 $pub"
@@ -246,6 +273,7 @@ install_tools() {
 install_base() {
   init_log base
   log "==== 开始配置集群基础环境 ===="
+  ensure_remote_account || return 1
   ensure_password || return 1
   install_tools
   setup_hosts_local

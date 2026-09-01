@@ -75,12 +75,12 @@ SET @stmt = CONCAT("ALTER USER 'root'@'localhost' IDENTIFIED WITH ", @auth_plugi
 PREPARE s1 FROM @stmt; EXECUTE s1; DEALLOCATE PREPARE s1;
 FLUSH PRIVILEGES;
 
-CREATE DATABASE IF NOT EXISTS `${HIVE_DB_NAME}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE DATABASE IF NOT EXISTS \`${HIVE_DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 SET @stmt = CONCAT("CREATE USER IF NOT EXISTS '", @sql_hive_usr, "'@'%' IDENTIFIED WITH ", @auth_plugin, " BY '", @sql_hive_pwd, "'");
 PREPARE s2 FROM @stmt; EXECUTE s2; DEALLOCATE PREPARE s2;
 
-SET @stmt = CONCAT("GRANT ALL PRIVILEGES ON `", @sql_hive_db, "`.* TO '", @sql_hive_usr, "'@'%' WITH GRANT OPTION");
+SET @stmt = CONCAT("GRANT ALL PRIVILEGES ON \`", @sql_hive_db, "\`.* TO '", @sql_hive_usr, "'@'%' WITH GRANT OPTION");
 PREPARE s3 FROM @stmt; EXECUTE s3; DEALLOCATE PREPARE s3;
 
 CREATE USER IF NOT EXISTS '${HIVE_DB_USER}'@'localhost' IDENTIFIED WITH mysql_native_password BY '${HIVE_DB_PASSWORD}';
@@ -88,7 +88,15 @@ GRANT ALL PRIVILEGES ON ${HIVE_DB_NAME}.* TO '${HIVE_DB_USER}'@'localhost' WITH 
 FLUSH PRIVILEGES;
 SQL
 
-  if mysql --protocol=TCP -uroot -p'root-temp-123' < "$SQL_FILE" 2>&1 | tee -a "$LOG_FILE"; then
+  local rc=1
+  if mysql --protocol=TCP -uroot -p"$MYSQL_ROOT_PASSWORD" < "$SQL_FILE" 2>&1 | tee -a "$LOG_FILE"; then
+    rc=0
+  elif mysql --protocol=TCP -uroot -p'root-temp-123' < "$SQL_FILE" 2>&1 | tee -a "$LOG_FILE"; then
+    rc=0
+  elif mysql -uroot < "$SQL_FILE" 2>&1 | tee -a "$LOG_FILE"; then
+    rc=0
+  fi
+  if [ "$rc" -eq 0 ]; then
     log_ok "MySQL 初始化完成（root/$HIVE_DB_USER）"
   else
     log_err "MySQL 初始化失败，请检查日志"

@@ -67,7 +67,7 @@ export PATH=\$PATH:\$KAFKA_HOME/bin"
     # 修复 #3：渲染到 /tmp 节点专属文件，再分发到节点
     tmp_conf="$TMP_DIR/kafka_server_${node}.properties"
     render_broker_conf_to "$node" "$((i+1))" "$tmp_conf"
-    scp $SSH_OPTS "$tmp_conf" "$(node_address "$node"):/tmp/kafka_server.properties" 2>&1 | tee -a "$LOG_FILE"
+    scp $SSH_OPTS $SSH_ID -o BatchMode=yes "$tmp_conf" "${RUN_USER}@$(node_address "$node"):/tmp/kafka_server.properties" 2>&1 | tee -a "$LOG_FILE"
     remote "$node" "cp /tmp/kafka_server.properties $KAFKA_HOME/config/server.properties && rm -f /tmp/kafka_server.properties && chown -R ${RUN_USER}:${RUN_GROUP} $KAFKA_HOME" || return 1
     log_ok "[$node] broker.id=$((i+1)) 配置完成"
     append_profile "$node" "export KAFKA_HOME=$KAFKA_HOME" "$block"

@@ -37,7 +37,7 @@ deploy/
 1. 三台 Linux 服务器（文档为 Ubuntu 24.04），已配置静态 IP（`config/cluster.conf` 中修改）；
 2. 安装包放在仓库 `installer/` 目录（当前已齐全）；脚本运行时会自动检查，缺失则按 `cluster.conf` 中的 URL 下载到集群的 `/export/software`；
 3. 仅需 hadoop01 能通过 **IP** SSH 到 hadoop02 / hadoop03；`01_base.sh` 会在部署时写入 `/etc/hosts`、
-   修改主机名、创建 `hadooper` 用户、配置 NOPASSWD sudo 与三节点 SSH 免密（需要交互输入密码）。
+   修改主机名、创建 `hadooper` 用户、配置 NOPASSWD sudo 与三节点 SSH 免密（需要交互输入远程 sudo 账号名、密码与 `hadooper` 密码）。
    部署阶段（install）SSH/scp 走 IP，Hadoop 运行期配置走主机名。
 
 ## 快速开始
@@ -102,6 +102,7 @@ bash components/20_hadoop.sh log              # 查看组件日志
 
 - 首次部署前请确认三台机器主机名/IP 与 `cluster.conf` 一致；
 - `01_base.sh` 修改主机名后建议重启一次再继续部署；
-- 若远端服务器禁用了 root SSH 登录且 hadooper 用户尚不存在，`01_base.sh` 的自动建用户/免密会失败，请先在每台机器手工创建 hadooper（或临时允许 root 登录）后再执行；
+- `01_base.sh` 引导阶段会从终端交互读取远程节点的 sudo/管理员账号名与密码（Ubuntu 默认禁止 root SSH 登录，需使用可登录的 sudo 账号），并通过 sshpass 完成建用户/免密；
+  也可在 `cluster.conf` 中预填 `REMOTE_ROOT_USER` / `REMOTE_ROOT_PASSWORD` 跳过交互；
 - MySQL 密码与 Hive 用户密码可在 `cluster.conf` 中修改（`MYSQL_ROOT_PASSWORD`、`HIVE_DB_PASSWORD`）；
 - Flume 故障转移测试会先验证主 Collector（hadoop02），再模拟停止主 Collector 验证自动切换。

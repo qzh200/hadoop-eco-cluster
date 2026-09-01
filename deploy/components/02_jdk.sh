@@ -31,7 +31,7 @@ install_jdk() {
   block="#JDK 环境变量
 export JAVA_HOME=$JDK_DIR
 export PATH=\$PATH:\$JAVA_HOME/bin
-export CLASSPATH=.:$JAVA_HOME/lib/dt.jar:$JAVA_HOME/lib/tools.jar"
+export CLASSPATH=.:\$JAVA_HOME/lib/dt.jar:\$JAVA_HOME/lib/tools.jar"
   append_profile "local" "export JAVA_HOME=$JDK_DIR" "$block"
 
   local node
