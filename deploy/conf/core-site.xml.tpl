@@ -1,0 +1,40 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="configuration.xsl"?>
+<configuration>
+  <property>
+    <name>fs.defaultFS</name>
+    <value>hdfs://@NAMESERVICE@</value>
+    <description>HDFS默认文件系统URI</description>
+  </property>
+  <property>
+    <name>hadoop.tmp.dir</name>
+    <value>@INSTALL_DIR@/hadoop/tmp</value>
+    <description>Hadoop临时目录</description>
+  </property>
+  <property>
+    <name>ha.zookeeper.quorum</name>
+    <value>@ZK_QUORUM@</value>
+    <description>ZooKeeper仲裁地址，用于自动故障转移</description>
+  </property>
+  <property>
+    <name>io.file.buffer.size</name>
+    <value>131072</value>
+  </property>
+  <!-- 代理用户权限（Hive 等组件需要） -->
+  <property>
+    <name>hadoop.proxyuser.hadooper.hosts</name>
+    <value>*</value>
+  </property>
+  <property>
+    <name>hadoop.proxyuser.hadooper.groups</name>
+    <value>*</value>
+  </property>
+  <property>
+    <name>hadoop.proxyuser.root.hosts</name>
+    <value>*</value>
+  </property>
+  <property>
+    <name>hadoop.proxyuser.root.groups</name>
+    <value>*</value>
+  </property>
+</configuration>

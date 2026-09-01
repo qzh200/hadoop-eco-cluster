@@ -1,0 +1,4 @@
+# 部署运行日志与临时文件
+deploy/log/*
+!deploy/log/.gitkeep
+deploy/tmp/

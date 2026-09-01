@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Spark 环境配置（由部署脚本自动渲染）
+export JAVA_HOME=@JAVA_HOME@
+export SPARK_MASTER_HOST=@MASTER_NODE@
+export SPARK_MASTER_PORT=@SPARK_MASTER_PORT@
+export SPARK_MASTER_WEBUI_PORT=@SPARK_MASTER_WEBUI_PORT@
+export HADOOP_CONF_DIR=@HADOOP_CONF_DIR@
+export SPARK_DIST_CLASSPATH=$($HADOOP_HOME/bin/hadoop classpath)
+export PYSPARK_PYTHON=python3

@@ -1,0 +1,40 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="configuration.xsl"?>
+<configuration>
+  <property>
+    <name>hbase.rootdir</name>
+    <value>hdfs://@NAMESERVICE@/hbase</value>
+  </property>
+  <property>
+    <name>hbase.cluster.distributed</name>
+    <value>true</value>
+  </property>
+  <property>
+    <name>hbase.zookeeper.quorum</name>
+    <value>@ZK_QUORUM_NODES@</value>
+  </property>
+  <property>
+    <name>hbase.zookeeper.property.clientPort</name>
+    <value>@ZOOKEEPER_PORT@</value>
+  </property>
+  <property>
+    <name>hbase.zookeeper.property.dataDir</name>
+    <value>@INSTALL_DIR@/zookeeper/data</value>
+  </property>
+  <property>
+    <name>hbase.unsafe.stream.capability.enforce</name>
+    <value>false</value>
+  </property>
+  <property>
+    <name>hbase.tmp.dir</name>
+    <value>@INSTALL_DIR@/hbase/tmp</value>
+  </property>
+  <property>
+    <name>hbase.wal.async.enabled</name>
+    <value>false</value>
+  </property>
+  <property>
+    <name>hbase.fs.async.impl</name>
+    <value></value>
+  </property>
+</configuration>
