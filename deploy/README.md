@@ -36,7 +36,9 @@ deploy/
 
 1. 三台 Linux 服务器（文档为 Ubuntu 24.04），已配置静态 IP（`config/cluster.conf` 中修改）；
 2. 安装包放在仓库 `installer/` 目录（当前已齐全）；脚本运行时会自动检查，缺失则按 `cluster.conf` 中的 URL 下载到集群的 `/export/software`；
-3. 首次部署时 `01_base.sh` 会创建 `hadooper` 用户、配置主机名与 SSH 免密（需要交互输入密码）。
+3. 仅需 hadoop01 能通过 **IP** SSH 到 hadoop02 / hadoop03；`01_base.sh` 会在部署时写入 `/etc/hosts`、
+   修改主机名、创建 `hadooper` 用户、配置 NOPASSWD sudo 与三节点 SSH 免密（需要交互输入密码）。
+   部署阶段（install）SSH/scp 走 IP，Hadoop 运行期配置走主机名。
 
 ## 快速开始
 

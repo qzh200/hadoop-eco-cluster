@@ -22,10 +22,22 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 # 通过 IP 直连远端（创建用户、主机名前主机名可能无法解析）
+# 优先使用已有的 root / hadooper 免密，其次退回 sshpass 密码认证
 base_ssh() {
   local ip="$1"
   shift
   local cmd="$1"
+  # 1) 已有 root 免密
+  if ssh $SSH_OPTS -o BatchMode=yes "root@$ip" "bash -lc \"$cmd\"" 2>/dev/null; then
+    return 0
+  fi
+  # 2) 已有 hadooper 免密 + sudo
+  if [ -n "${HADOOPER_PASSWORD:-}" ]; then
+    if ssh $SSH_OPTS -o BatchMode=yes "${RUN_USER}@$ip" "echo '$HADOOPER_PASSWORD' | sudo -S bash -lc \"$cmd\"" 2>/dev/null; then
+      return 0
+    fi
+  fi
+  # 3) sshpass 密码认证兜底（root 或 hadooper + sudo）
   if command -v sshpass >/dev/null 2>&1 && [ -n "${HADOOPER_PASSWORD:-}" ]; then
     sshpass -p "$HADOOPER_PASSWORD" ssh $SSH_OPTS "root@$ip" "bash -lc \"$cmd\"" 2>/dev/null && return 0
     sshpass -p "$HADOOPER_PASSWORD" ssh $SSH_OPTS "${RUN_USER}@$ip" "echo '$HADOOPER_PASSWORD' | sudo -S bash -lc \"$cmd\"" 2>/dev/null && return 0
@@ -87,6 +99,26 @@ REMOTE
   done
 }
 
+# 为 hadooper 配置 NOPASSWD sudo，后续组件脚本里的 sudo（分发/写 profile/启停服务）无需再输密码
+setup_nopasswd_sudo() {
+  local host="$1"
+  local rule="${RUN_USER} ALL=(ALL) NOPASSWD: ALL"
+  local sudoers_file="/etc/sudoers.d/${RUN_USER}"
+  log "[$host] 配置 ${RUN_USER} NOPASSWD sudo..."
+  if [ -f "$sudoers_file" ] && grep -qF "$rule" "$sudoers_file" 2>/dev/null; then
+    log_ok "[$host] NOPASSWD sudo 已存在，跳过"
+    return 0
+  fi
+  printf '%s\n' "$rule" > "$sudoers_file"
+  chmod 440 "$sudoers_file"
+  if visudo -c >/dev/null 2>&1; then
+    log_ok "[$host] NOPASSWD sudo 配置完成"
+  else
+    log_err "[$host] visudo 校验失败，请检查 /etc/sudoers.d/${RUN_USER}"
+    return 1
+  fi
+}
+
 create_user_remote() {
   local i ip node
   for i in "${!NODES[@]}"; do
@@ -96,15 +128,20 @@ create_user_remote() {
       id "$RUN_USER" >/dev/null 2>&1 || useradd -m -s /bin/bash "$RUN_USER"
       echo "$HADOOPER_PASSWORD" | chpasswd
       usermod -aG sudo "$RUN_USER"
+      setup_nopasswd_sudo "$MASTER_NODE" || return 1
       mkdir -p "$DATA_DIR" "$INSTALL_DIR" "$SOFTWARE_DIR"
       chown -R "$RUN_USER":"$RUN_GROUP" "$DATA_DIR" "$INSTALL_DIR" "$SOFTWARE_DIR"
       log_ok "[$MASTER_NODE] 用户/目录创建完成"
     else
       local cmd
       cmd=$(cat <<REMOTE
+set -e
 id ${RUN_USER} >/dev/null 2>&1 || useradd -m -s /bin/bash ${RUN_USER}
 echo '${HADOOPER_PASSWORD}' | chpasswd
 usermod -aG sudo ${RUN_USER}
+printf '%s\n' '${RUN_USER} ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/${RUN_USER}
+chmod 440 /etc/sudoers.d/${RUN_USER}
+visudo -c
 mkdir -p ${DATA_DIR} ${INSTALL_DIR} ${SOFTWARE_DIR}
 chown -R ${RUN_USER}:${RUN_GROUP} ${DATA_DIR} ${INSTALL_DIR} ${SOFTWARE_DIR}
 REMOTE
@@ -149,20 +186,17 @@ $pub"
   chmod 600 "/home/${RUN_USER}/.ssh/authorized_keys"
   log_ok "[$MASTER_NODE] authorized_keys 已生成"
 
+  local ak_b64
+  ak_b64=$(printf '%s\n' "$all_keys" | base64 -w0)
   for i in "${!NODES[@]}"; do
     node="${NODES[$i]}"
     ip="${NODE_IPS[$i]}"
     [ "$node" = "$MASTER_NODE" ] && continue
-    local ak_tmp="$TMP_DIR/authorized_keys_$$.$RANDOM"
-    mkdir -p "$TMP_DIR"
-    printf '%s\n' "$all_keys" > "$ak_tmp"
-    if command -v sshpass >/dev/null 2>&1 && [ -n "$HADOOPER_PASSWORD" ] && sshpass -p "$HADOOPER_PASSWORD" scp $SSH_OPTS "$ak_tmp" "root@$ip:/tmp/authorized_keys_all" 2>/dev/null; then
-      base_ssh "$ip" "mkdir -p /home/${RUN_USER}/.ssh; install -o ${RUN_USER} -g ${RUN_GROUP} -m 600 /tmp/authorized_keys_all /home/${RUN_USER}/.ssh/authorized_keys; chmod 700 /home/${RUN_USER}/.ssh" >/dev/null 2>&1
+    if base_ssh "$ip" "mkdir -p /home/${RUN_USER}/.ssh && echo '$ak_b64' | base64 -d > /tmp/authorized_keys_all && install -o ${RUN_USER} -g ${RUN_GROUP} -m 600 /tmp/authorized_keys_all /home/${RUN_USER}/.ssh/authorized_keys && chmod 700 /home/${RUN_USER}/.ssh && rm -f /tmp/authorized_keys_all"; then
       log_ok "[$node] authorized_keys 下发完成"
     else
       log_err "[$node] 免密配置失败，请手工执行: ssh-copy-id $node"
     fi
-    rm -f "$ak_tmp"
   done
 }
 

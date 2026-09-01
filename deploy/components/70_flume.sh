@@ -77,8 +77,8 @@ export PATH=\$PATH:\$FLUME_HOME/bin"
   done
 
   # 下发各 collector 配置（动态节点，不再硬编码下标）
-  scp $SSH_OPTS "$TMP_DIR/collector1.conf" "$COLLECTOR1_NODE:/tmp/collector-hdfs.conf" 2>&1 | tee -a "$LOG_FILE"
-  scp $SSH_OPTS "$TMP_DIR/collector2.conf" "$COLLECTOR2_NODE:/tmp/collector-hdfs.conf" 2>&1 | tee -a "$LOG_FILE"
+  scp $SSH_OPTS "$TMP_DIR/collector1.conf" "$(node_address "$COLLECTOR1_NODE"):/tmp/collector-hdfs.conf" 2>&1 | tee -a "$LOG_FILE"
+  scp $SSH_OPTS "$TMP_DIR/collector2.conf" "$(node_address "$COLLECTOR2_NODE"):/tmp/collector-hdfs.conf" 2>&1 | tee -a "$LOG_FILE"
   remote "$COLLECTOR1_NODE" "mv /tmp/collector-hdfs.conf $FLUME_HOME/conf/collector-hdfs.conf && chown ${RUN_USER}:${RUN_GROUP} $FLUME_HOME/conf/collector-hdfs.conf" || return 1
   remote "$COLLECTOR2_NODE" "mv /tmp/collector-hdfs.conf $FLUME_HOME/conf/collector-hdfs.conf && chown ${RUN_USER}:${RUN_GROUP} $FLUME_HOME/conf/collector-hdfs.conf" || return 1
   log_ok "collector 配置已下发（$COLLECTOR1_NODE:$FLUME_COLLECTOR1_PORT / $COLLECTOR2_NODE:$FLUME_COLLECTOR2_PORT）"

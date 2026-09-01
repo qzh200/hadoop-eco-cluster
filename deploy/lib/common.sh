@@ -122,20 +122,35 @@ run_as_user() {
 # 远程执行（依赖已配置好的 SSH 免密，以 hadooper 身份执行）
 # 用法: remote <node> <command-string>
 # ------------------------------------------------------------
+# 节点名 -> IP 映射：部署阶段 SSH/scp 统一走 IP；
+# 未知节点（自定义主机名/IP）原样返回，便于兼容。
+node_address() {
+  local node="$1" i
+  for i in "${!NODES[@]}"; do
+    if [ "$node" = "${NODES[$i]}" ]; then
+      printf '%s' "${NODE_IPS[$i]}"
+      return 0
+    fi
+  done
+  printf '%s' "$node"
+}
+
 remote() {
   local node="$1"
   shift
-  local cmd="$1"
+  local cmd="$1" addr
+  addr=$(node_address "$node")
   # 通过 stdin 交给远端 bash 执行，避免多层引号转义问题
-  printf '%s' "$cmd" | ssh $SSH_OPTS "$node" "source /etc/profile >/dev/null 2>&1; bash -s"
+  printf '%s' "$cmd" | ssh $SSH_OPTS "$addr" "source /etc/profile >/dev/null 2>&1; bash -s"
 }
 
 # 远端以 hadooper 身份执行（修复 #5：hadoop 命令需要切到业务用户）
 remote_as_user() {
   local node="$1"
   shift
-  local cmd="$1"
-  printf '%s' "$cmd" | ssh $SSH_OPTS "$node" "source /etc/profile >/dev/null 2>&1; su - ${RUN_USER} -c 'bash -s' <<'__EOF__
+  local cmd="$1" addr
+  addr=$(node_address "$node")
+  printf '%s' "$cmd" | ssh $SSH_OPTS "$addr" "source /etc/profile >/dev/null 2>&1; su - ${RUN_USER} -c 'bash -s' <<'__EOF__
 $cmd
 __EOF__"
 }
@@ -166,9 +181,10 @@ remote_all() {
 # 用法: distribute_dir <node> <src> <dst>
 # ------------------------------------------------------------
 distribute_dir() {
-  local node="$1" src="$2" dst="$3"
-  log ">>> 分发 $src 到 $node:$dst"
-  scp $SSH_OPTS -r "$src" "$node:/tmp/_dist_dir_" 2>&1 | tee -a "${LOG_FILE:-/dev/null}" || return 1
+  local node="$1" src="$2" dst="$3" addr
+  addr=$(node_address "$node")
+  log ">>> 分发 $src 到 $node($addr):$dst"
+  scp $SSH_OPTS -r "$src" "$addr:/tmp/_dist_dir_" 2>&1 | tee -a "${LOG_FILE:-/dev/null}" || return 1
   remote "$node" "sudo rm -rf '$dst' && sudo mv /tmp/_dist_dir_ '$dst' && sudo chown -R ${RUN_USER}:${RUN_GROUP} '$dst'" 2>&1 | tee -a "${LOG_FILE:-/dev/null}" || return 1
   log_ok "[$node] $dst 分发完成"
 }
@@ -188,7 +204,7 @@ append_profile() {
       cat "$tmpf" | sudo tee -a /etc/profile >/dev/null
     }
   else
-    scp $SSH_OPTS "$tmpf" "$node:/tmp/profile_block" 2>&1 | tee -a "${LOG_FILE:-/dev/null}" || { rm -f "$tmpf"; return 1; }
+    scp $SSH_OPTS "$tmpf" "$(node_address "$node"):/tmp/profile_block" 2>&1 | tee -a "${LOG_FILE:-/dev/null}" || { rm -f "$tmpf"; return 1; }
     remote "$node" "sudo bash -c 'grep -qFx \"$marker\" /etc/profile || cat /tmp/profile_block >> /etc/profile; rm -f /tmp/profile_block'" 2>&1 | tee -a "${LOG_FILE:-/dev/null}" || { rm -f "$tmpf"; return 1; }
   fi
   rm -f "$tmpf"
@@ -300,8 +316,9 @@ check_jps() {
 
 # 修复 #25：测试 SSH 连通但不依赖 ping（很多内网禁 ICMP）
 test_ssh() {
-  local node="$1"
-  ssh $SSH_OPTS -o BatchMode=yes "$node" "echo ok" >/dev/null 2>&1
+  local node="$1" addr
+  addr=$(node_address "$node")
+  ssh $SSH_OPTS -o BatchMode=yes "$addr" "echo ok" >/dev/null 2>&1
 }
 
 # ------------------------------------------------------------

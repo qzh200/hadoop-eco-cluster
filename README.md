@@ -1,4 +1,4 @@
-﻿# Hadoop 生态集群一键部署工具 — 详细使用指南
+# Hadoop 生态集群一键部署工具 — 详细使用指南
 
 > 本仓库提供了一套面向 **Ubuntu 三节点集群**（`hadoop01` / `hadoop02` / `hadoop03`）的 Hadoop 生态组件 **一键部署 / 启停 / 测试 / 状态查询** 工具。
 > 涵盖组件：基础环境 → ZooKeeper → Hadoop(HA) → Spark → HBase → Hive → Kafka → Flume(故障转移) → Mahout → Flink(YARN Session)。
@@ -57,7 +57,8 @@
 | `hadoop02` | NameNode(standby) / HBase Master / Kafka / Flume Collector(故障转移对端) | `10.1.100.21` |
 | `hadoop03` | 工作节点 / DataNode / NodeManager / RegionServer / ZooKeeper / Kafka / Flume | `10.1.100.22` |
 
-> 所有节点必须可在主机名层面互相解析（`/etc/hosts` 已写入），并已开启 SSH 服务。
+> 仅要求 hadoop01 能通过 **IP** SSH 登录 hadoop02 / hadoop03（root 或 `hadooper`，免密或密码均可）；
+> `/etc/hosts`、主机名、`hadooper` 用户、NOPASSWD sudo 与三节点 SSH 免密均由 `01_base.sh` 在部署时写入，无需提前手工配置。
 
 ### 2.2 操作系统与软件
 
@@ -69,11 +70,13 @@
 
 * 三节点互相可达（端口 22/2181/8082/9000/8088/16010/9083/10000/9092/6123 等）；
 * 如在内网且 `cluster.conf` 注释里的下载 URL 无法访问，请提前把对应压缩包放入 `installer/` 目录；
-* 强烈建议关闭或放通防火墙：`01_base.sh` 会自动配置 `ufw`（如已启用）。
+* 强烈建议关闭或放通防火墙：`01_base.sh` 会自动配置 `ufw`（如已启用）；
+* **部署阶段（install）** 所有 SSH / scp 连接一律走 IP（`lib/common.sh` 的 `node_address` 会把主机名映射为 IP），不依赖 hosts 解析；
+* **运行阶段** Hadoop 各组件内部连接（`core-site.xml` / `hdfs-site.xml` / `yarn-site.xml` 等）统一使用主机名（域名），与部署 IP 相互独立。
 
 ### 2.4 用户与目录约定
 
-* 运行用户：`hadooper`（由 `01_base.sh` 自动创建并加入 `sudo`）
+* 运行用户：`hadooper`（由 `01_base.sh` 自动创建、加入 `sudo` 并配置 NOPASSWD 免密 sudo）
 * 标准目录：
 
   | 路径 | 用途 |
@@ -305,7 +308,8 @@ FLINK_TASK_SLOTS=4               # 每个 TM 的 slot 数
 
 * `hadooper` 用户已存在（首次部署前请手动创建，见 §2.4 与 §12 FAQ）；
 * 上传机与目标机之间 SSH 端口可达；
-* 建议提前把本机公钥写入目标机的 `~/.ssh/authorized_keys`，避免反复输入密码。
+* 建议提前把本机公钥写入目标机的 `~/.ssh/authorized_keys`，避免反复输入密码；
+* `-HostName` 也可直接填 IP（如 `10.1.100.20`），用于主机名尚未解析时的首次上传。
 
 ### 6.2 Linux / macOS：`scp` 手动上传
 
@@ -515,12 +519,15 @@ deploy/log/
 
 **Q1：三台机器的主机名 / IP 必须与 `cluster.conf` 一致吗？**
 A：必须。`01_base.sh` 会写入 `/etc/hosts` 并修改 `hostnamectl`，如不一致请先对齐再部署。
+部署前只需 hadoop01 能通过 IP SSH 访问 hadoop02 / hadoop03；hosts、主机名由 `01_base.sh` 统一写入，
+部署完成前工具不会依赖主机名 SSH。
 
 **Q2：`01_base.sh` 修改主机名后需要重启吗？**
 A：建议重启一次（`sudo reboot`），让 systemd / NetworkManager 重新加载，再继续后续组件。
 
 **Q3：远端服务器禁用了 root SSH 登录，但 `hadooper` 用户又还不存在，怎么办？**
 A：请先用任意账号在每台机器上手动 `sudo adduser hadooper` 并设置密码，再让该用户加入 `sudo` 组；或者临时允许 root SSH 登录，部署完成后立即收回。
+`01_base.sh` 创建用户后会自动写入 `/etc/sudoers.d/hadooper`（NOPASSWD: ALL）并用 `visudo -c` 校验。
 
 **Q4：MySQL / Hive 密码怎么改？**
 A：编辑 `config/cluster.conf` 中的 `MYSQL_ROOT_PASSWORD` 与 `HIVE_DB_PASSWORD`，重新执行 `bash components/03_mysql.sh install` 与 `bash components/50_hive.sh install` 即可（脚本会处理元数据重建）。
