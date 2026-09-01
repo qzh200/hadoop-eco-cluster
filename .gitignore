@@ -2,3 +2,6 @@
 deploy/log/*
 !deploy/log/.gitkeep
 deploy/tmp/
+
+# 忽略博客文件
+blog/*
