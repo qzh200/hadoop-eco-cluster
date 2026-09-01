@@ -28,7 +28,10 @@ install_jdk() {
   log_ok "[$MASTER_NODE] JDK 目录就绪: $JDK_DIR"
 
   local block
-  block=$'#JDK环境变量\nexport JAVA_HOME='"$JDK_DIR"$'\nexport PATH=$PATH:$JAVA_HOME/bin\nexport CLASSPATH=.:$JAVA_HOME/lib/dt.jar:$JAVA_HOME/lib/tools.jar'
+  block="#JDK 环境变量
+export JAVA_HOME=$JDK_DIR
+export PATH=\$PATH:\$JAVA_HOME/bin
+export CLASSPATH=.:$JAVA_HOME/lib/dt.jar:$JAVA_HOME/lib/tools.jar"
   append_profile "local" "export JAVA_HOME=$JDK_DIR" "$block"
 
   local node
@@ -42,13 +45,18 @@ install_jdk() {
 
 test_jdk() {
   init_log jdk
-  log "验证各节点 java -version："
+  log "验证各节点 java -version..."
   local rc=0
   for node in "${NODES[@]}"; do
-    out=$(remote "$node" "source /etc/profile >/dev/null 2>&1; java -version 2>&1 | head -1") || rc=1
-    log_ok "[$node] $out"
+    local out
+    if out=$(remote "$node" "source /etc/profile >/dev/null 2>&1; java -version 2>&1 | head -1"); then
+      log_ok "[$node] $out"
+    else
+      log_err "[$node] java 校验失败"
+      rc=1
+    fi
   done
-  [ "$rc" -eq 0 ] && log_ok "JDK 测试通过" || log_err "JDK 测试失败"
+  if [ "$rc" -eq 0 ]; then log_ok "JDK 测试通过"; else log_err "JDK 测试失败"; fi
   return "$rc"
 }
 
@@ -70,19 +78,18 @@ menu_jdk() {
     echo
     echo "${CLR_BOLD}==== JDK 8 ====${CLR_OFF}"
     echo "  1) 安装并分发（install）"
-    echo "  2) 启动（无守护进程，提示）"
-    echo "  3) 测试（test）"
-    echo "  4) 状态（status）"
-    echo "  5) 查看日志（log）"
+    echo "  2) 测试（test）"
+    echo "  3) 状态（status）"
+    echo "  4) 查看日志（log）"
     echo "  0) 返回上级菜单"
     c=$(read_choice)
     case "$c" in
       1) install_jdk;;
-      2) log "JDK 无独立守护进程，环境变量已写入 /etc/profile";;
-      3) test_jdk;;
-      4) status_jdk;;
-      5) tail -n 80 "$LOG_FILE";;
+      2) test_jdk;;
+      3) status_jdk;;
+      4) tail -n 80 "$LOG_FILE";;
       0) return 0;;
+      *) log_warn "无效选项";;
     esac
   done
 }

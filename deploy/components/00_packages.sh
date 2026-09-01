@@ -8,7 +8,6 @@ DEPLOY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$DEPLOY_ROOT/lib/common.sh"
 load_config
 
-# 文件名|下载地址
 PACKAGES=(
   "${JDK_TAR}|https://repo.huaweicloud.com/java/jdk/8u181-b13/${JDK_TAR}"
   "${ZOOKEEPER_TAR}|https://repo.huaweicloud.com/apache/zookeeper/zookeeper-3.8.5/${ZOOKEEPER_TAR}"
@@ -48,7 +47,7 @@ test_packages() {
   for p in "${PACKAGES[@]}"; do
     file="${p%%|*}"
     if [ -f "$SOFTWARE_DIR/$file" ]; then
-      log_ok "  [存在] $file ($(du -h "$SOFTWARE_DIR/$file" | cut -f1))"
+      log_ok "  [已有] $file ($(du -h "$SOFTWARE_DIR/$file" | cut -f1))"
     elif [ -n "$INSTALLER_DIR" ] && [ -f "$INSTALLER_DIR/$file" ]; then
       log_ok "  [本地installer] $file ($(du -h "$INSTALLER_DIR/$file" | cut -f1))"
     else
@@ -56,7 +55,7 @@ test_packages() {
       missing=1
     fi
   done
-  [ "$missing" -eq 0 ] && log_ok "所有安装包齐全" || log_warn "存在缺失安装包，请执行 install 补全"
+  if [ "$missing" -eq 0 ]; then log_ok "所有安装包齐全"; else log_warn "存在缺失安装包，请执行 install 补齐"; fi
   return 0
 }
 
@@ -76,8 +75,8 @@ menu_packages() {
   init_log packages
   while :; do
     echo
-    echo "${CLR_BOLD}==== 安装包检查补全 ====${CLR_OFF}"
-    echo "  1) 检查并补全安装包（install）"
+    echo "${CLR_BOLD}==== 安装包检查补齐 ====${CLR_OFF}"
+    echo "  1) 检查并补齐安装包（install）"
     echo "  2) 查看安装包清单（test）"
     echo "  3) 查看日志（log）"
     echo "  0) 返回上级菜单"
@@ -87,8 +86,9 @@ menu_packages() {
       2) test_packages;;
       3) tail -n 80 "$LOG_FILE";;
       0) return 0;;
+      *) log_warn "无效选项";;
     esac
   done
 }
 
-run_component "packages" "安装包检查补全" "${1:-menu}"
+run_component "packages" "安装包检查补齐" "${1:-menu}"
