@@ -8,7 +8,7 @@ source "$DEPLOY_ROOT/lib/common.sh"
 load_config
 
 MAHOUT_ROOT="$INSTALL_DIR/mahout"
-MAHOUT_HOME="$MAHOUT_ROOT/apache-mahout-distribution-14.1"
+MAHOUT_HOME="$MAHOUT_ROOT"
 MAHOUT_URL="https://downloads.apache.org/mahout/14.1/${MAHOUT_TAR}"
 
 install_mahout() {
@@ -54,8 +54,8 @@ test_mahout() {
   init_log mahout
   log "Mahout 测试：版本检查 + spark-shell 烟测..."
   local rc=0
-  remote "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; bash $MAHOUT_HOME/bin/mahout --version'" 2>&1 | tail -3 | tee -a "$LOG_FILE" || rc=1
-  if remote "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; timeout 360 bash -c \"echo :quit | $MAHOUT_HOME/bin/mahout spark-shell\"'" 2>&1 | grep -qE "Welcome to.*Apache Mahout|Spark context|spark.master"; then
+  remote "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; bash $MAHOUT_HOME/bin/mahout --version'" 2>&1 | tail -3 | tee -a "$LOG_FILE" || rc=1
+  if remote "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; timeout 360 bash -c \"echo :quit | $MAHOUT_HOME/bin/mahout spark-shell\"'" 2>&1 | grep -qE "Welcome to.*Apache Mahout|Spark context|spark.master"; then
     log_ok "mahout spark-shell 烟测通过"
   else
     log_warn "mahout spark-shell 烟测未完成（可能首次冷启慢，可手工执行 mahout spark-shell 确认）"
@@ -65,7 +65,7 @@ test_mahout() {
 
 status_mahout() {
   init_log mahout
-  remote "$MASTER_NODE" "su - ${RUN_USER} -c \"source /etc/profile >/dev/null 2>&1; echo MAHOUT_HOME=$MAHOUT_HOME; ls -d $MAHOUT_HOME 2>/dev/null || echo '未安装'\"" 2>&1 | sed 's/^/    /'
+  remote "$MASTER_NODE" "bash -lc \"source /etc/profile >/dev/null 2>&1; echo MAHOUT_HOME=$MAHOUT_HOME; ls -d $MAHOUT_HOME 2>/dev/null || echo '未安装'\"" 2>&1 | sed 's/^/    /'
 }
 
 menu_mahout() {

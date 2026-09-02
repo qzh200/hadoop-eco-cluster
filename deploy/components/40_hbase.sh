@@ -99,13 +99,13 @@ export PATH=\$PATH:\$HBASE_HOME/bin"
 start_hbase() {
   init_log hbase
   log "启动 HBase 集群（主节点 start-hbase.sh + 备用 HMaster）..."
-  remote_step "启动 HBase" "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; bash $HBASE_HOME/bin/start-hbase.sh'" || return 1
+  remote_step "启动 HBase" "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; bash $HBASE_HOME/bin/start-hbase.sh'" || return 1
   sleep 10
   local i node
   for i in "${!NODES[@]}"; do
     node="${NODES[$i]}"
     [ "$node" = "$MASTER_NODE" ] && continue
-    remote_step "启动 $node 备用 HMaster" "$node" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; bash $HBASE_HOME/bin/hbase-daemon.sh start master'" || true
+    remote_step "启动 $node 备用 HMaster" "$node" "bash -lc 'source /etc/profile >/dev/null 2>&1; jps -l | grep -q org.apache.hadoop.hbase.master.HMaster || bash $HBASE_HOME/bin/hbase-daemon.sh start master'" || return 1
   done
   log_ok "HBase 启动完成"
 }
@@ -116,9 +116,9 @@ stop_hbase() {
   for i in "${!NODES[@]}"; do
     node="${NODES[$i]}"
     [ "$node" = "$MASTER_NODE" ] && continue
-    remote_step "停止 $node HMaster" "$node" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; bash $HBASE_HOME/bin/hbase-daemon.sh stop master'" || true
+    remote_step "停止 $node HMaster" "$node" "bash -lc 'source /etc/profile >/dev/null 2>&1; bash $HBASE_HOME/bin/hbase-daemon.sh stop master'" || true
   done
-  remote_step "停止 HBase" "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; bash $HBASE_HOME/bin/stop-hbase.sh'" || true
+  remote_step "停止 HBase" "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; bash $HBASE_HOME/bin/stop-hbase.sh'" || true
   log_ok "HBase 已停止"
 }
 
@@ -126,10 +126,10 @@ test_hbase() {
   init_log hbase
   log "HBase 测试：建表/写入/扫描..."
   local rc=0
-  remote "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; bash $HBASE_HOME/bin/hbase version'" 2>&1 | head -3 | tee -a "$LOG_FILE" || rc=1
+  remote "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; bash $HBASE_HOME/bin/hbase version'" 2>&1 | head -3 | tee -a "$LOG_FILE" || rc=1
   local cmd
   cmd=$'printf \'create "hadoop_eco_test","cf"; put "hadoop_eco_test","row1","cf:name","hello-hbase"; get "hadoop_eco_test","row1"; scan "hadoop_eco_test"; disable "hadoop_eco_test"; drop "hadoop_eco_test";\n\' | '"$HBASE_HOME"'/bin/hbase shell 2>&1 | grep -E "0 row|1 row|ERROR|error" | head -10'
-  remote "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; $cmd'" 2>&1 | tee -a "$LOG_FILE" || rc=1
+  remote "$MASTER_NODE" "source /etc/profile >/dev/null 2>&1; $cmd" 2>&1 | tee -a "$LOG_FILE" || rc=1
   for node in "${NODES[@]}"; do
     echo "---- [$node] 进程 ----"
     check_jps "$node" "HMaster|HRegionServer" 2>/dev/null || { log_err "[$node] HBase 进程异常"; rc=1; }

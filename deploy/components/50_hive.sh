@@ -152,7 +152,7 @@ integrate_spark() {
 # Hive 集成（由 Hive 部署脚本追加）
 export HIVE_HOME=$HIVE_HOME
 export HIVE_CONF_DIR=\$HIVE_HOME/conf
-export SPARK_DIST_CLASSPATH=\$(hadoop classpath)
+export SPARK_DIST_CLASSPATH=$($HADOOP_HOME/bin/hadoop classpath)
 EOF
   fi
   chown -R "$RUN_USER":"$RUN_GROUP" "$spark_home"
@@ -165,12 +165,9 @@ start_hive() {
   # 修复 #12：先确保 HDFS 目录
   remote "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; hdfs dfs -test -d /user/hive/warehouse || hdfs dfs -mkdir -p /user/hive/warehouse && hdfs dfs -chown -R ${RUN_USER}:${RUN_GROUP} /user/hive'" >/dev/null 2>&1 || true
 
-  remote "$MASTER_NODE" "bash -lc \"source /etc/profile >/dev/null 2>&1; mkdir -p $HIVE_HOME/run $HIVE_HOME/logs; \
-    for svc in metastore hiveserver2; do \
-      pidfile=$HIVE_HOME/run/\$svc.pid; \
-      if [ -f \$pidfile ] && kill -0 \\\$(cat \$pidfile) 2>/dev/null; then echo \\\"\\\$svc already running\\\"; \
-      else nohup $HIVE_HOME/bin/hive --service \\\$svc ${HIVE_METASTORE_PORT:+-p ${HIVE_METASTORE_PORT}} > $HIVE_HOME/logs/\\\$svc.log 2>&1 & echo \\\$! > \\\$pidfile; fi; \
-    done\"" 2>&1 | tee -a "$LOG_FILE"
+  remote "$MASTER_NODE" "mkdir -p $HIVE_HOME/run $HIVE_HOME/logs; pidfile=$HIVE_HOME/run/metastore.pid; if [ -f \$pidfile ] && kill -0 \$(cat \$pidfile) 2>/dev/null; then echo metastore already running; else nohup $HIVE_HOME/bin/hive --service metastore -p $HIVE_METASTORE_PORT > $HIVE_HOME/logs/metastore.log 2>&1 & echo \$! > \$pidfile; fi" 2>&1 | tee -a "$LOG_FILE" || return 1
+
+  remote "$MASTER_NODE" "mkdir -p $HIVE_HOME/run $HIVE_HOME/logs; pidfile=$HIVE_HOME/run/hiveserver2.pid; if [ -f \$pidfile ] && kill -0 \$(cat \$pidfile) 2>/dev/null; then echo hiveserver2 already running; else nohup $HIVE_HOME/bin/hive --service hiveserver2 > $HIVE_HOME/logs/hiveserver2.log 2>&1 & echo \$! > \$pidfile; fi" 2>&1 | tee -a "$LOG_FILE" || return 1
 
   # 修复 #49：给 metastore 充分初始化时间
   sleep 25

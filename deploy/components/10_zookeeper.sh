@@ -66,7 +66,7 @@ start_zookeeper() {
   local i node
   for i in "${!NODES[@]}"; do
     node="${NODES[$i]}"
-    if remote "$node" "source /etc/profile >/dev/null 2>&1; $ZOOKEEPER_HOME/bin/zkServer.sh start" >/dev/null 2>&1; then
+    if remote "$node" "source /etc/profile >/dev/null 2>&1; $ZOOKEEPER_HOME/bin/zkServer.sh status >/dev/null 2>&1 || $ZOOKEEPER_HOME/bin/zkServer.sh start" >/dev/null 2>&1; then
       log_ok "[$node] 启动指令已发送"
     else
       log_err "[$node] 启动失败"

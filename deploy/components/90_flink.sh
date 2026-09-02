@@ -57,7 +57,7 @@ export HADOOP_CONF_DIR=$HADOOP_HOME/etc/hadoop"
   append_profile "local" "export FLINK_HOME=$FLINK_HOME" "$block"
 
   # 修复 #45：HDFS /flink 目录权限给 hadooper
-  remote_step "创建 HDFS /flink 目录" "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; hdfs dfs -test -d /flink 2>/dev/null || hdfs dfs -mkdir -p /flink/ha; hdfs dfs -chown -R ${RUN_USER}:${RUN_GROUP} /flink'"
+  remote_step "创建 HDFS /flink 目录" "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; hdfs dfs -test -d /flink 2>/dev/null || hdfs dfs -mkdir -p /flink/ha; hdfs dfs -chown -R ${RUN_USER}:${RUN_GROUP} /flink'" || return 1
   log_ok "Flink 安装完成"
 }
 
@@ -66,14 +66,19 @@ start_flink() {
   init_log flink
   log "启动 Flink YARN Session..."
   # 修复 #43：确保运行目录存在
-  remote "$MASTER_NODE" "su - ${RUN_USER} -c 'mkdir -p $FLINK_RUN_DIR'" >/dev/null 2>&1
-  remote "$MASTER_NODE" "su - ${RUN_USER} -c \"source /etc/profile >/dev/null 2>&1; cd $FLINK_HOME; nohup $FLINK_HOME/bin/yarn-session.sh -d -jm ${FLINK_JM_MEMORY}m -tm ${FLINK_TM_MEMORY}m -s $FLINK_TASK_SLOTS -nm $SESSION_NAME > $FLINK_RUN_DIR/session-start.log 2>&1 & disown; sleep 1\"" 2>&1 | tee -a "$LOG_FILE"
+  remote "$MASTER_NODE" "bash -lc 'mkdir -p $FLINK_RUN_DIR'" >/dev/null 2>&1 || return 1
+  remote "$MASTER_NODE" "export HADOOP_HOME=$HADOOP_HOME; export HADOOP_CONF_DIR=$HADOOP_HOME/etc/hadoop; export HADOOP_CLASSPATH=\$($HADOOP_HOME/bin/hadoop classpath); cd $FLINK_HOME; nohup $FLINK_HOME/bin/yarn-session.sh -d -jm ${FLINK_JM_MEMORY}m -tm ${FLINK_TM_MEMORY}m -s $FLINK_TASK_SLOTS -nm $SESSION_NAME > $FLINK_RUN_DIR/session-start.log 2>&1 & sleep 1" 2>&1 | tee -a "$LOG_FILE" || return 1
   # 修复 #46：拉长到 90 秒，并轮询 YARN 状态
   local appid="" attempts=0
   while [ "$attempts" -lt 45 ]; do
     sleep 3
     attempts=$((attempts+1))
-    appid=$(remote "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; yarn application -list 2>/dev/null | grep \"$SESSION_NAME\" | awk \"{print \\\$1}\" | head -1'" 2>/dev/null | tr -d '[:space:]')
+    if remote "$MASTER_NODE" "grep -qE 'NoClassDefFoundError|ClassNotFoundException|Could not find or load main class' $FLINK_RUN_DIR/session-start.log 2>/dev/null"; then
+      log_err "Flink YARN Session 启动失败"
+      remote "$MASTER_NODE" "tail -n 40 $FLINK_RUN_DIR/session-start.log" 2>&1 | tee -a "$LOG_FILE"
+      return 1
+    fi
+    appid=$(remote "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; yarn application -list 2>/dev/null | grep \"$SESSION_NAME\" | awk \"{print \\\$1}\" | head -1'" 2>/dev/null | tr -d '[:space:]')
     [ -n "$appid" ] && break
   done
   if [ -n "$appid" ]; then
@@ -81,6 +86,7 @@ start_flink() {
     log_ok "Flink Session 已启动: $appid"
   else
     log_warn "未获取到 Session Application ID，请检查 YARN 状态与 $FLINK_RUN_DIR/session-start.log"
+    return 1
   fi
 }
 
@@ -89,7 +95,7 @@ stop_flink() {
   init_log flink
   local appid
   appid=$(remote "$MASTER_NODE" "cat $FLINK_RUN_DIR/session-appid 2>/dev/null" 2>/dev/null | tr -d '[:space:]')
-  [ -z "$appid" ] && appid=$(remote "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; yarn application -list 2>/dev/null | grep \"$SESSION_NAME\" | awk \"{print \\\$1}\" | head -1'" 2>/dev/null | tr -d '[:space:]')
+  [ -z "$appid" ] && appid=$(remote "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; yarn application -list 2>/dev/null | grep \"$SESSION_NAME\" | awk \"{print \\\$1}\" | head -1'" 2>/dev/null | tr -d '[:space:]')
   if [ -n "$appid" ]; then
     remote_step "终止 Flink Session ($appid)" "$MASTER_NODE" "yarn application -kill $appid"
     remote "$MASTER_NODE" "rm -f $FLINK_RUN_DIR/session-appid" >/dev/null 2>&1
@@ -112,9 +118,9 @@ test_flink() {
   fi
   if [ -n "$appid" ]; then
     ts=$(date +%s)
-    remote "$MASTER_NODE" "su - ${RUN_USER} -c \"source /etc/profile >/dev/null 2>&1; $FLINK_HOME/bin/flink run -d -t yarn-session -yid $appid $FLINK_HOME/examples/batch/WordCount.jar --output hdfs://$NAMESERVICE/flink/wc-test-$ts 2>&1 | tee $FLINK_RUN_DIR/wc-$ts.log\"" 2>&1 | tee -a "$LOG_FILE" || rc=1
+    remote "$MASTER_NODE" "bash -lc \"source /etc/profile >/dev/null 2>&1; $FLINK_HOME/bin/flink run -d -t yarn-session -yid $appid $FLINK_HOME/examples/batch/WordCount.jar --output hdfs://$NAMESERVICE/flink/wc-test-$ts 2>&1 | tee $FLINK_RUN_DIR/wc-$ts.log\"" 2>&1 | tee -a "$LOG_FILE" || rc=1
     sleep 30
-    remote "$MASTER_NODE" "su - ${RUN_USER} -c \"source /etc/profile >/dev/null 2>&1; hdfs dfs -ls hdfs://$NAMESERVICE/flink/wc-test-$ts/ 2>/dev/null && hdfs dfs -cat hdfs://$NAMESERVICE/flink/wc-test-$ts/part-* 2>/dev/null | head -5\"" 2>&1 | tee -a "$LOG_FILE" || rc=1
+    remote "$MASTER_NODE" "bash -lc \"source /etc/profile >/dev/null 2>&1; hdfs dfs -ls hdfs://$NAMESERVICE/flink/wc-test-$ts/ 2>/dev/null && hdfs dfs -cat hdfs://$NAMESERVICE/flink/wc-test-$ts/part-* 2>/dev/null | head -5\"" 2>&1 | tee -a "$LOG_FILE" || rc=1
   else
     log_err "无法获取 Session appid，跳过 WordCount 测试"
     rc=1
@@ -126,7 +132,7 @@ test_flink() {
 
 status_flink() {
   init_log flink
-  remote "$MASTER_NODE" "su - ${RUN_USER} -c \"source /etc/profile >/dev/null 2>&1; yarn application -list 2>/dev/null | grep $SESSION_NAME || echo '无 Flink Session'; echo '--- 进程 ---'; jps -l | grep -iE 'flink|yarn' | head -5\"" 2>&1 | sed 's/^/    /'
+  remote "$MASTER_NODE" "bash -lc \"source /etc/profile >/dev/null 2>&1; yarn application -list 2>/dev/null | grep $SESSION_NAME || echo '无 Flink Session'; echo '--- 进程 ---'; jps -l | grep -iE 'flink|yarn' | head -5\"" 2>&1 | sed 's/^/    /'
 }
 
 menu_flink() {

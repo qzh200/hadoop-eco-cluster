@@ -257,7 +257,7 @@ start_hadoop() {
   sleep 6
   remote_step "启动 HDFS/YARN" "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; bash $HADOOP_HOME/sbin/start-all.sh'" || return 1
   for node in "${NODES[@]}"; do
-    remote_step "启动 ZKFC+JobHistory" "$node" "bash -lc 'source /etc/profile >/dev/null 2>&1; jps -l | grep -q DFSZKFailoverController || hdfs --daemon start zkfc; jps -l | grep -q JobHistoryServer || mapred --daemon start historyserver'"
+    remote_step "启动 ZKFC+JobHistory" "$node" "bash -lc 'source /etc/profile >/dev/null 2>&1; jps -l | grep -q DFSZKFailoverController || hdfs --daemon start zkfc; jps -l | grep -q JobHistoryServer || mapred --daemon start historyserver'" || return 1
   done
   remote_step "设置 Active NameNode" "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; yes Y | hdfs haadmin -transitionToActive --forcemanual nn1 || hdfs haadmin -getServiceState nn1 | grep -q active'" || return 1
   log_ok "Hadoop 集群启动完成"

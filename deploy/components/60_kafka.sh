@@ -88,7 +88,7 @@ start_kafka() {
   local i node
   for i in "${!NODES[@]}"; do
     node="${NODES[$i]}"
-    if remote_step "启动 Kafka broker" "$node" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; mkdir -p $KAFKA_HOME/logs $KAFKA_HOME/kafka-logs; nohup $KAFKA_HOME/bin/kafka-server-start.sh -daemon $KAFKA_HOME/config/server.properties > $KAFKA_HOME/logs/kafka.log 2>&1 & echo \$!'" 2>&1 | tee -a "$LOG_FILE" | tail -1; then
+    if remote_step "启动 Kafka broker" "$node" "bash -lc 'source /etc/profile >/dev/null 2>&1; mkdir -p $KAFKA_HOME/logs $KAFKA_HOME/kafka-logs; nohup $KAFKA_HOME/bin/kafka-server-start.sh -daemon $KAFKA_HOME/config/server.properties > $KAFKA_HOME/logs/kafka.log 2>&1 & echo \$!'" 2>&1 | tee -a "$LOG_FILE" | tail -1; then
       :
     else
       rc=1
@@ -109,7 +109,7 @@ stop_kafka() {
   local rc=0
   local node
   for node in "${NODES[@]}"; do
-    remote_step "停止 Kafka broker" "$node" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; $KAFKA_HOME/bin/kafka-server-stop.sh; sleep 3; pkill -f kafka.Kafka 2>/dev/null; echo stopped'" || rc=1
+    remote_step "停止 Kafka broker" "$node" "bash -lc 'source /etc/profile >/dev/null 2>&1; $KAFKA_HOME/bin/kafka-server-stop.sh; sleep 3; pkill -f kafka.Kafka 2>/dev/null; echo stopped'" || rc=1
   done
   if [ "$rc" -eq 0 ]; then log_ok "Kafka 集群已停止"; else log_warn "部分节点停止异常"; fi
   return "$rc"
@@ -120,7 +120,7 @@ test_kafka() {
   log "Kafka 测试：创建 topic / 生产消费..."
   local rc=0
   local topic="my-test-topic"
-  remote "$MASTER_NODE" "su - ${RUN_USER} -c \"source /etc/profile >/dev/null 2>&1; \
+  remote "$MASTER_NODE" "bash -lc \"source /etc/profile >/dev/null 2>&1; \
     $KAFKA_HOME/bin/kafka-topics.sh --bootstrap-server $MASTER_NODE:$KAFKA_PORT --delete --topic $topic >/dev/null 2>&1; \
     $KAFKA_HOME/bin/kafka-topics.sh --bootstrap-server $MASTER_NODE:$KAFKA_PORT --create --replication-factor ${#NODES[@]} --partitions 3 --topic $topic && \
     $KAFKA_HOME/bin/kafka-topics.sh --describe --bootstrap-server $MASTER_NODE:$KAFKA_PORT --topic $topic\"" 2>&1 | tee -a "$LOG_FILE" || rc=1

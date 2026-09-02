@@ -53,7 +53,9 @@ run_all() {
 
 onekey_deploy() {
   log "${CLR_BOLD}开始一键部署（顺序：安装包 -> 基础环境 -> JDK -> MySQL -> ZooKeeper -> Hadoop -> Spark -> HBase -> Hive -> Kafka -> Flume -> Mahout -> Flink）${CLR_OFF}"
-  run_all install
+  run_all install || return 1
+  log "${CLR_BOLD}全部组件安装完成，按依赖顺序启动后台服务${CLR_OFF}"
+  run_all start
 }
 
 component_submenu() {

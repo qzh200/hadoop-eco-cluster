@@ -60,7 +60,7 @@ bash main.sh                # 进入分级菜单
 或直接一条命令一键部署：
 
 ```bash
-bash main.sh install        # 一键部署全部（先补安装包，再按顺序部署）
+bash main.sh install        # 一键部署全部并按依赖顺序启动后台服务
 bash main.sh start          # 一键启动全部
 bash main.sh stop           # 一键停止全部
 bash main.sh test           # 一键测试全部

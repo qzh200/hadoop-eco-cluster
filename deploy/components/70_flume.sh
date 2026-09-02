@@ -99,14 +99,14 @@ start_flume() {
     else
       node="$COLLECTOR2_NODE"; collector="collector2"
     fi
-    remote_step "启动 $node 的 $collector" "$node" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; mkdir -p $FLUME_HOME/logs $FLUME_HOME/run; cd $FLUME_HOME; nohup ./bin/flume-ng agent -n $collector -c conf -f conf/collector-hdfs.conf -Dflume.root.logger=INFO,console > logs/$collector.log 2>&1 & echo \$! > run/$collector.pid; sleep 1; cat run/$collector.pid'" || return 1
+    remote_step "启动 $node 的 $collector" "$node" "bash -lc 'source /etc/profile >/dev/null 2>&1; mkdir -p $FLUME_HOME/logs $FLUME_HOME/run; cd $FLUME_HOME; nohup ./bin/flume-ng agent -n $collector -c conf -f conf/collector-hdfs.conf -Dflume.root.logger=INFO,console > logs/$collector.log 2>&1 & echo \$! > run/$collector.pid; sleep 1; cat run/$collector.pid'" || return 1
   done
   # 修复 #40：等待 collector 端口就绪后再启 agent
-  wait_port "$COLLECTOR1_NODE" "$FLUME_COLLECTOR1_PORT" 30 || log_warn "collector1 端口未就绪"
-  wait_port "$COLLECTOR2_NODE" "$FLUME_COLLECTOR2_PORT" 30 || log_warn "collector2 端口未就绪"
+  wait_port "$COLLECTOR1_NODE" "$FLUME_COLLECTOR1_PORT" 30 || { log_err "collector1 端口未就绪"; return 1; }
+  wait_port "$COLLECTOR2_NODE" "$FLUME_COLLECTOR2_PORT" 30 || { log_err "collector2 端口未就绪"; return 1; }
   sleep 2
 
-  remote_step "启动 $AGENT_NODE 的 agent1" "$AGENT_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; mkdir -p $FLUME_HOME/logs $FLUME_HOME/run; cd $FLUME_HOME; nohup ./bin/flume-ng agent -n agent1 -c conf -f conf/agent-failover.conf -Dflume.root.logger=INFO,console > logs/agent1.log 2>&1 & echo \$! > run/agent1.pid; sleep 1; cat run/agent1.pid'" || return 1
+  remote_step "启动 $AGENT_NODE 的 agent1" "$AGENT_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; mkdir -p $FLUME_HOME/logs $FLUME_HOME/run; cd $FLUME_HOME; nohup ./bin/flume-ng agent -n agent1 -c conf -f conf/agent-failover.conf -Dflume.root.logger=INFO,console > logs/agent1.log 2>&1 & echo \$! > run/agent1.pid; sleep 1; cat run/agent1.pid'" || return 1
   sleep 5
   log_ok "Flume 集群已启动"
 }
@@ -115,7 +115,7 @@ stop_flume() {
   init_log flume
   local node
   for node in "${NODES[@]}"; do
-    remote_step "停止 $node 的 Flume" "$node" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; pkill -f flume-ng 2>/dev/null; rm -f $FLUME_HOME/run/*.pid; echo stopped'" || true
+    remote_step "停止 $node 的 Flume" "$node" "bash -lc 'source /etc/profile >/dev/null 2>&1; pkill -f flume-ng 2>/dev/null; rm -f $FLUME_HOME/run/*.pid; echo stopped'" || true
   done
   log_ok "Flume 集群已停止"
 }
@@ -126,14 +126,14 @@ test_flume() {
   log "Flume 故障转移测试..."
   local rc=0
   local before
-  before=$(remote "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; hdfs dfs -ls hdfs://$NAMESERVICE/flume/events/ 2>/dev/null | wc -l'" 2>/dev/null | tr -d '[:space:]')
+  before=$(remote "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; hdfs dfs -ls hdfs://$NAMESERVICE/flume/events/ 2>/dev/null | wc -l'" 2>/dev/null | tr -d '[:space:]')
   before=${before:-0}
 
   remote "$MASTER_NODE" "for i in 1 2 3 4 5; do echo \"Test message \$i - \$(date '+%F %T')\" >> $WEBLOG; done" 2>&1 | tee -a "$LOG_FILE"
   log "等待 20 秒让数据写入 HDFS..."
   sleep 20
 
-  remote "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; hdfs dfs -ls hdfs://$NAMESERVICE/flume/events/*/ 2>/dev/null | tail -5'" 2>&1 | tee -a "$LOG_FILE" || rc=1
+  remote "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; hdfs dfs -ls hdfs://$NAMESERVICE/flume/events/*/ 2>/dev/null | tail -5'" 2>&1 | tee -a "$LOG_FILE" || rc=1
 
   log "故障转移验证：停止主 Collector（$COLLECTOR1_NODE），继续写入数据..."
   remote "$COLLECTOR1_NODE" "pkill -f flume-ng 2>/dev/null; echo collector1 stopped" 2>&1 | tee -a "$LOG_FILE"
@@ -144,7 +144,7 @@ test_flume() {
   sleep 15
 
   local after
-  after=$(remote "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; hdfs dfs -ls hdfs://$NAMESERVICE/flume/events/*/ 2>/dev/null | wc -l'" 2>/dev/null | tr -d '[:space:]')
+  after=$(remote "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; hdfs dfs -ls hdfs://$NAMESERVICE/flume/events/*/ 2>/dev/null | wc -l'" 2>/dev/null | tr -d '[:space:]')
   after=${after:-0}
   log "HDFS 文件数: 故障前=$before, 故障后=$after"
   if [ "$after" -gt "$before" ]; then
@@ -155,7 +155,7 @@ test_flume() {
   fi
 
   # 恢复主 collector
-  remote "$COLLECTOR1_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; cd $FLUME_HOME; nohup ./bin/flume-ng agent -n collector1 -c conf -f conf/collector-hdfs.conf -Dflume.root.logger=INFO,console > logs/collector1.log 2>&1 & echo \$! > run/collector1.pid; sleep 1'" 2>&1 | tee -a "$LOG_FILE"
+  remote "$COLLECTOR1_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; cd $FLUME_HOME; nohup ./bin/flume-ng agent -n collector1 -c conf -f conf/collector-hdfs.conf -Dflume.root.logger=INFO,console > logs/collector1.log 2>&1 & echo \$! > run/collector1.pid; sleep 1'" 2>&1 | tee -a "$LOG_FILE"
   return "$rc"
 }
 

@@ -17,6 +17,7 @@ render_spark_conf() {
     MASTER_NODE="$MASTER_NODE" \
     SPARK_MASTER_PORT="$SPARK_MASTER_PORT" \
     SPARK_MASTER_WEBUI_PORT="$SPARK_MASTER_WEBUI_PORT" \
+    HADOOP_HOME="$HADOOP_HOME" \
     HADOOP_CONF_DIR="$HADOOP_HOME/etc/hadoop"
   printf '%s\n' "${NODES[@]}" > "$SPARK_HOME/conf/workers"
   chmod +x "$SPARK_HOME/conf/spark-env.sh"
@@ -58,13 +59,13 @@ export PATH=\$SPARK_HOME/bin:\$SPARK_HOME/sbin:\$PATH"
 start_spark() {
   init_log spark
   log "启动 Spark Standalone 集群（start-all.sh）..."
-  remote_step "启动 Spark" "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; bash $SPARK_HOME/sbin/start-all.sh'" || return 1
-  wait_port "$MASTER_NODE" "$SPARK_MASTER_WEBUI_PORT" 30 || log_warn "Spark WebUI 未就绪"
+  remote_step "启动 Spark" "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; bash $SPARK_HOME/sbin/start-all.sh'" || return 1
+  wait_port "$MASTER_NODE" "$SPARK_MASTER_WEBUI_PORT" 30 || { log_err "Spark WebUI 未就绪"; return 1; }
 }
 
 stop_spark() {
   init_log spark
-  remote_step "停止 Spark" "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; bash $SPARK_HOME/sbin/stop-all.sh'" || true
+  remote_step "停止 Spark" "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; bash $SPARK_HOME/sbin/stop-all.sh'" || true
 }
 
 test_spark() {
@@ -72,8 +73,8 @@ test_spark() {
   log "Spark 测试：运行 SparkPi 示例..."
   local rc=0
   local cmd
-  cmd=$'JAR=$(ls '"$SPARK_HOME"'/examples/jars/spark-examples*.jar 2>/dev/null | head -1)\n[ -z "$JAR" ] && { echo "未找到 spark-examples jar"; exit 1; }\ntimeout 240 '"$SPARK_HOME"'/bin/spark-submit --master spark://'"$MASTER_NODE"':'"$SPARK_MASTER_PORT"' --class org.apache.spark.examples.SparkPi "$JAR" 2 2>&1 | grep -E "Pi is roughly|ERROR" | head -5'
-  remote "$MASTER_NODE" "su - ${RUN_USER} -c 'source /etc/profile >/dev/null 2>&1; $cmd'" 2>&1 | tee -a "$LOG_FILE" || rc=1
+  cmd="JAR=\$(ls $SPARK_HOME/examples/jars/spark-examples*.jar 2>/dev/null | head -1); if [ -z \"\$JAR\" ]; then echo '未找到 spark-examples jar'; exit 1; fi; timeout 240 $SPARK_HOME/bin/spark-submit --master spark://$MASTER_NODE:$SPARK_MASTER_PORT --class org.apache.spark.examples.SparkPi \"\$JAR\" 2 2>&1 | grep -E 'Pi is roughly|ERROR' | head -5"
+  remote "$MASTER_NODE" "$cmd" 2>&1 | tee -a "$LOG_FILE" || rc=1
   for node in "${NODES[@]}"; do
     echo "---- [$node] 进程 ----"
     check_jps "$node" "Master|Worker" 2>/dev/null || { log_err "[$node] Spark 进程异常"; rc=1; }
