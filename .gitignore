@@ -1,7 +1,9 @@
 # 部署运行日志与临时文件
 deploy/log/*
-!deploy/log/.gitkeep
 deploy/tmp/
 
 # 忽略博客文件
 blog/*
+
+# 忽略大文件
+installer/*
