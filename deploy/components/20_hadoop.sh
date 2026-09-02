@@ -137,6 +137,7 @@ install_hadoop() {
   block="#Hadoop 环境变量
 export HADOOP_HOME=$HADOOP_HOME
 export PATH=\$PATH:\$HADOOP_HOME/bin:\$HADOOP_HOME/sbin
+export HADOOP_CLASSPATH=\$(\$HADOOP_HOME/bin/hadoop classpath)
 export HADOOP_USER_NAME=$RUN_USER
 export HDFS_NAMENODE_USER=$RUN_USER
 export HDFS_DATANODE_USER=$RUN_USER

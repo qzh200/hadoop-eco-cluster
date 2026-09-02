@@ -165,9 +165,13 @@ start_hive() {
   # 修复 #12：先确保 HDFS 目录
   remote "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; hdfs dfs -test -d /user/hive/warehouse || hdfs dfs -mkdir -p /user/hive/warehouse && hdfs dfs -chown -R ${RUN_USER}:${RUN_GROUP} /user/hive'" >/dev/null 2>&1 || true
 
-  remote "$MASTER_NODE" "mkdir -p $HIVE_HOME/run $HIVE_HOME/logs; pidfile=$HIVE_HOME/run/metastore.pid; if [ -f \$pidfile ] && kill -0 \$(cat \$pidfile) 2>/dev/null; then echo metastore already running; else nohup $HIVE_HOME/bin/hive --service metastore -p $HIVE_METASTORE_PORT > $HIVE_HOME/logs/metastore.log 2>&1 & echo \$! > \$pidfile; fi" 2>&1 | tee -a "$LOG_FILE" || return 1
+  # 修复 #50：pid 存活校验需同时确认是 Hive 进程，避免系统重启后 pid 复用导致误判 "already running"
+  local is_hive_alive='is_hive_alive() { local f=$1 pat=$2; [ -f "$f" ] || return 1; local pid; pid=$(cat "$f" 2>/dev/null); [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && grep -aq "$pat" /proc/$pid/cmdline 2>/dev/null; }'
 
-  remote "$MASTER_NODE" "mkdir -p $HIVE_HOME/run $HIVE_HOME/logs; pidfile=$HIVE_HOME/run/hiveserver2.pid; if [ -f \$pidfile ] && kill -0 \$(cat \$pidfile) 2>/dev/null; then echo hiveserver2 already running; else nohup $HIVE_HOME/bin/hive --service hiveserver2 > $HIVE_HOME/logs/hiveserver2.log 2>&1 & echo \$! > \$pidfile; fi" 2>&1 | tee -a "$LOG_FILE" || return 1
+  remote "$MASTER_NODE" "mkdir -p $HIVE_HOME/run $HIVE_HOME/logs; $is_hive_alive; pidfile=$HIVE_HOME/run/metastore.pid; if is_hive_alive \$pidfile HiveMetaStore; then echo metastore already running; else nohup $HIVE_HOME/bin/hive --service metastore -p $HIVE_METASTORE_PORT > $HIVE_HOME/logs/metastore.log 2>&1 & echo \$! > \$pidfile; fi" 2>&1 | tee -a "$LOG_FILE" || return 1
+
+  # 修复 #51：bin/hive 内部还会检查 $HIVE_HOME/conf/hiveserver2.pid，重启后残留 pid 被复用会拒绝启动，需一并清理
+  remote "$MASTER_NODE" "mkdir -p $HIVE_HOME/run $HIVE_HOME/logs; $is_hive_alive; pidfile=$HIVE_HOME/run/hiveserver2.pid; hive_pid=$HIVE_HOME/conf/hiveserver2.pid; [ -f \$hive_pid ] && ! is_hive_alive \$hive_pid HiveServer2 && rm -f \$hive_pid; if is_hive_alive \$pidfile HiveServer2; then echo hiveserver2 already running; else nohup $HIVE_HOME/bin/hive --service hiveserver2 > $HIVE_HOME/logs/hiveserver2.log 2>&1 & echo \$! > \$pidfile; fi" 2>&1 | tee -a "$LOG_FILE" || return 1
 
   # 修复 #49：给 metastore 充分初始化时间
   sleep 25

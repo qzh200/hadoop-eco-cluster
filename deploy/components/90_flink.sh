@@ -118,7 +118,9 @@ test_flink() {
   fi
   if [ -n "$appid" ]; then
     ts=$(date +%s)
-    remote "$MASTER_NODE" "bash -lc \"source /etc/profile >/dev/null 2>&1; $FLINK_HOME/bin/flink run -d -t yarn-session -yid $appid $FLINK_HOME/examples/batch/WordCount.jar --output hdfs://$NAMESERVICE/flink/wc-test-$ts 2>&1 | tee $FLINK_RUN_DIR/wc-$ts.log\"" 2>&1 | tee -a "$LOG_FILE" || rc=1
+    # 修复 #54：客户端提交依赖 HADOOP_CLASSPATH，缺失会报 "No Executor found"
+    # 修复 #55：Flink 1.18 的 run 不识别 -yid（getClusterId 拿不到 yarn.application.id），改用 -Dyarn.application.id
+    remote "$MASTER_NODE" "export HADOOP_CLASSPATH=\$($HADOOP_HOME/bin/hadoop classpath); bash -lc \"source /etc/profile >/dev/null 2>&1; $FLINK_HOME/bin/flink run -d -t yarn-session -Dyarn.application.id=$appid $FLINK_HOME/examples/batch/WordCount.jar --output hdfs://$NAMESERVICE/flink/wc-test-$ts 2>&1 | tee $FLINK_RUN_DIR/wc-$ts.log\"" 2>&1 | tee -a "$LOG_FILE" || rc=1
     sleep 30
     remote "$MASTER_NODE" "bash -lc \"source /etc/profile >/dev/null 2>&1; hdfs dfs -ls hdfs://$NAMESERVICE/flink/wc-test-$ts/ 2>/dev/null && hdfs dfs -cat hdfs://$NAMESERVICE/flink/wc-test-$ts/part-* 2>/dev/null | head -5\"" 2>&1 | tee -a "$LOG_FILE" || rc=1
   else

@@ -52,15 +52,22 @@ stop_mahout() {
 # 修复 #44：首次冷启时间放宽到 360 秒
 test_mahout() {
   init_log mahout
-  log "Mahout 测试：版本检查 + spark-shell 烟测..."
+  log "Mahout 测试：安装检查 + spark-shell 烟测..."
   local rc=0
-  remote "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; bash $MAHOUT_HOME/bin/mahout --version'" 2>&1 | tail -3 | tee -a "$LOG_FILE" || rc=1
-  if remote "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; timeout 360 bash -c \"echo :quit | $MAHOUT_HOME/bin/mahout spark-shell\"'" 2>&1 | grep -qE "Welcome to.*Apache Mahout|Spark context|spark.master"; then
+  # 修复 #52：mahout --version 会因缺少 examples job 报错，改为检查可执行文件
+  if remote "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; test -x $MAHOUT_HOME/bin/mahout && echo mahout-bin-ok'" 2>&1 | tee -a "$LOG_FILE" | grep -q mahout-bin-ok; then
+    log_ok "mahout 可执行文件存在（$MAHOUT_HOME/bin/mahout）"
+  else
+    log_err "mahout 未安装或不可执行"
+    rc=1
+  fi
+  # 修复 #53：烟测输出落到日志便于定位
+  if remote "$MASTER_NODE" "bash -lc 'source /etc/profile >/dev/null 2>&1; timeout 360 bash -c \"echo :quit | $MAHOUT_HOME/bin/mahout spark-shell\"'" 2>&1 | tee -a "$LOG_FILE" | grep -qE 'Welcome to|Spark context|spark.master'; then
     log_ok "mahout spark-shell 烟测通过"
   else
-    log_warn "mahout spark-shell 烟测未完成（可能首次冷启慢，可手工执行 mahout spark-shell 确认）"
+    log_warn "mahout spark-shell 烟测未完成（输出见上方日志，可手工执行 mahout spark-shell 确认）"
   fi
-  return 0
+  return "$rc"
 }
 
 status_mahout() {
