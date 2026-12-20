@@ -212,4 +212,4 @@ FORCE=1 sudo bash components/20_hadoop.sh install
 
 ## License
 
-本项目使用 [MIT License](LICENSE) 开源，欢迎自由使用、修改与分发。
+本项目使用 [MITNC-1.0 License](LICENSE)，欢迎自由使用、修改与分发。
